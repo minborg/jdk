@@ -32,10 +32,11 @@ import jdk.internal.lang.LongBitsImpl;
  * Bit positions are numbered from zero, starting with the least significant bit.
  * Descriptors are immutable and can be reused across values.
  *
+ * @sealedGraph
  * @since 28
  */
 public sealed interface LongBits
-        permits LongBits.Field, LongBits.IndexedField, LongBits.Selection, LongBits.Shuffle {
+        permits LongBits.Field, LongBits.IndexedField, LongBits.Selection, LongBits.ShuffleMapping {
 
     /**
      * Returns a Verilog-2005 expression describing the result bits of an
@@ -48,7 +49,7 @@ public sealed interface LongBits
      * An indexed field supports {@code extract}, {@code extractSigned}, and
      * {@code replace}. For an out-of-range index the expression yields unknown
      * bits ({@code x}). A selection supports {@code compress}, {@code expand},
-     * {@code replace}, and {@code blend}. A shuffle supports {@code rearrange}.
+     * {@code replace}, and {@code blend}. Both shuffle types support {@code rearrange}.
      *
      * <p>Names are substituted in declaration order. Omitted trailing names
      * retain their declared Java spelling. Each supplied name denotes one
@@ -218,6 +219,31 @@ public sealed interface LongBits
         }
 
         /**
+         * Creates equally spaced fields from a Verilog indexed part-select of the
+         * form {@code word[base +: width]} or {@code word[base -: width]}.
+         * The base names the low bit for {@code +:} and the high bit for {@code -:}.
+         * The width is a positive decimal constant. The base may use decimal
+         * constants, one index identifier distinct from the word, parentheses,
+         * addition, subtraction, and multiplication by constants. It must describe
+         * an offset plus a constant stride times the index. A constant base gives
+         * a stride of zero.
+         *
+         * <p>For example, {@code fromVerilogExpression("word[28 - i * 4 +: 4]", 8)}
+         * is equivalent to {@code of(28, 4, -4, 8)}.
+         *
+         * @param partSelect the indexed part-select
+         * @param count the number of valid indices, starting at zero
+         * @return the indexed field descriptor
+         * @throws IllegalArgumentException if the syntax or layout is invalid,
+         *         the offset or stride cannot be represented as an {@code int},
+         *         the count is not positive, or any field falls outside the word
+         * @throws NullPointerException if the part-select is null
+         */
+        static IndexedField fromVerilogExpression(String partSelect, int count) {
+            return LongBitsImpl.indexedFieldFromVerilogExpression(partSelect, count);
+        }
+
+        /**
          * Creates a selection of all bits in the indexed fields. A bit
          * belonging to more than one field is selected once.
          *
@@ -364,6 +390,15 @@ public sealed interface LongBits
         long compress(long word);
 
         /**
+         * Returns a shuffle whose {@link Shuffle#rearrange(long) rearrange} operation
+         * is equivalent to {@link #compress(long)}. The shuffle gathers the selected bits in order
+         * into the low bits of its result and fills the remaining bits with zeros.
+         *
+         * @return the compression shuffle
+         */
+        Shuffle compressor();
+
+        /**
          * Deposits the low bits of {@code value} into the selected positions,
          * setting other bits to zero, as in {@link Long#expand(long, long)}.
          *
@@ -371,6 +406,15 @@ public sealed interface LongBits
          * @return the expanded bits
          */
         long expand(long value);
+
+        /**
+         * Returns a shuffle whose {@link Shuffle#rearrange(long) rearrange} operation
+         * is equivalent to {@link #expand(long)}. The shuffle deposits the low input bits in order
+         * into the selected positions and fills the other positions with zeros.
+         *
+         * @return the expansion shuffle
+         */
+        Shuffle expander();
 
         /**
          * Replaces the selected bits with the expanded bits of {@code value},
@@ -395,18 +439,38 @@ public sealed interface LongBits
     }
 
     /**
-     * A mapping from the result bits of an {@code long} to source bits
-     * or constant bits. More than one result bit may read the same source bit.
+     * A mapping from one or two input words to one result word.
      *
+     * @sealedGraph
      * @since 28
      */
-    sealed interface Shuffle extends LongBits permits LongBitsImpl.Shuffle {
+    sealed interface ShuffleMapping extends LongBits permits Shuffle, BiShuffle {
         /** Selects a constant zero bit or a byte filled with zero bits. */
         int ZERO = -1;
 
         /** Selects a constant one bit or a byte filled with one bits. */
         int ONE = -2;
 
+        /**
+         * Composes this mapping with a shuffle of its result. The composed
+         * mapping accepts the same inputs as this mapping. Applying it is
+         * equivalent to applying this mapping and passing its result to
+         * {@code after.rearrange}.
+         *
+         * @param after the shuffle to apply to this mapping's result
+         * @return the composed mapping
+         * @throws NullPointerException if {@code after} is null
+         */
+        ShuffleMapping andThen(Shuffle after);
+    }
+
+    /**
+     * A mapping from the result bits of an {@code long} to source bits
+     * or constant bits. More than one result bit may read the same source bit.
+     *
+     * @since 28
+     */
+    sealed interface Shuffle extends ShuffleMapping permits LongBitsImpl.Shuffle {
         /**
          * An immutable part of a concatenation representing a source field,
          * a repeated source field, or a literal bit pattern.
@@ -503,6 +567,26 @@ public sealed interface LongBits
         }
 
         /**
+         * Creates a two-input shuffle using the wiring syntax of
+         * {@link #fromVerilogExpression(String)}. The two distinct names bind
+         * the first and second arguments of {@link BiShuffle#rearrange} in
+         * declaration order. The expression may use either, both, or neither.
+         * Supply each name as printable, non-whitespace ASCII without Verilog
+         * escaping, as in {@link LongBits#toVerilogExpression}.
+         *
+         * @param expression the full-word Verilog wiring expression
+         * @param firstName the signal name for the first argument
+         * @param secondName the signal name for the second argument
+         * @return the two-input shuffle
+         * @throws IllegalArgumentException if the expression is invalid, the
+         *         input names are invalid or equal, or a signal is unbound
+         * @throws NullPointerException if any argument is null
+         */
+        static BiShuffle fromVerilogExpression(String expression, String firstName, String secondName) {
+            return LongBitsImpl.biShuffleFromVerilogExpression(expression, firstName, secondName);
+        }
+
+        /**
          * Creates a shuffle with one entry per result bit, ordered from least
          * to most significant. Each entry is the source bit index,
          * {@link #ZERO}, or {@link #ONE}.
@@ -576,6 +660,9 @@ public sealed interface LongBits
          */
         long rearrange(long word);
 
+        @Override
+        Shuffle andThen(Shuffle after);
+
         /**
          * Returns the shuffle that reverses this mapping.
          *
@@ -584,5 +671,60 @@ public sealed interface LongBits
          *         selected more than once, or the mapping contains a constant
          */
         Shuffle inverse();
+    }
+
+    /**
+     * A mapping of result bits to bits from either of two input words or to
+     * constant bits. Source bits may be selected more than once.
+     *
+     * @since 28
+     */
+    sealed interface BiShuffle extends ShuffleMapping permits LongBitsImpl.BiShuffle {
+        /**
+         * Creates a two-input shuffle with one source per result bit, starting
+         * with the least significant result bit. Indices 0 through 63 select
+         * bits of the first word, and 64 through 127 select bits of the second
+         * word starting at its least significant bit. Entries may repeat or
+         * specify a literal bit using {@link #ZERO} or {@link #ONE}.
+         *
+         * @param sourceBits the source for each result bit
+         * @return the two-input shuffle
+         * @throws IllegalArgumentException if there are not exactly
+         *         {@link Long#SIZE} entries or an entry is invalid
+         * @throws NullPointerException if the array is null
+         */
+        static BiShuffle ofBits(int... sourceBits) {
+            return LongBitsImpl.biShuffleOfBits(sourceBits);
+        }
+
+        /**
+         * Creates a two-input shuffle with one source per result byte, starting
+         * with the least significant result byte. Indices 0 through 7 select
+         * bytes of the first word, and 8 through 15 select bytes of the second
+         * word starting at its least significant byte. Entries may repeat.
+         * {@link #ZERO} and {@link #ONE} supply a byte of zero or one bits,
+         * respectively. Bits within each byte retain their order.
+         *
+         * @param sourceBytes the source for each result byte
+         * @return the two-input shuffle
+         * @throws IllegalArgumentException if there are not exactly
+         *         {@link Long#BYTES} entries or an entry is invalid
+         * @throws NullPointerException if the array is null
+         */
+        static BiShuffle ofBytes(int... sourceBytes) {
+            return LongBitsImpl.biShuffleOfBytes(sourceBytes);
+        }
+
+        /**
+         * Rearranges bits from the two words according to this shuffle.
+         *
+         * @param first the first input word
+         * @param second the second input word
+         * @return the rearranged bits
+         */
+        long rearrange(long first, long second);
+
+        @Override
+        BiShuffle andThen(Shuffle after);
     }
 }

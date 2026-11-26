@@ -31,10 +31,12 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.SplittableRandom;
+import java.util.function.Consumer;
 
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
 class BitRecipesTest {
@@ -327,6 +329,53 @@ class BitRecipesTest {
     }
 
     @Test
+    void intSelectionShuffles() {
+        int[] masks = {0, -1, 1, Integer.MIN_VALUE, Integer.MAX_VALUE, 0x8000_0001, 0xAAAA_AAAA, 0x00F8_FCF8};
+        for (int mask : masks) {
+            var selection = IntBits.Selection.ofMask(mask);
+            var compressor = selection.compressor();
+            var expander = selection.expander();
+            var selectedBits = compressor.andThen(expander);
+            var packedBits = expander.andThen(compressor);
+            int packedMask = Integer.compress(-1, mask);
+
+            assertEquals(packedMask, compressor.rearrange(-1));
+            assertEquals(mask, expander.rearrange(-1));
+            for (int bit = 0; bit < Integer.SIZE; bit++) {
+                int word = 1 << bit;
+                assertEquals(Integer.compress(word, mask), compressor.rearrange(word));
+                assertEquals(Integer.expand(word, mask), expander.rearrange(word));
+                assertEquals(word & mask, selectedBits.rearrange(word));
+                assertEquals(word & packedMask, packedBits.rearrange(word));
+            }
+        }
+    }
+
+    @Test
+    void longSelectionShuffles() {
+        long[] masks = {0, -1L, 1, Long.MIN_VALUE, Long.MAX_VALUE, 0x8000_0000_0000_0001L,
+                0xAAAA_AAAA_AAAA_AAAAL, 0x0000_0001_8000_0000L};
+        for (long mask : masks) {
+            var selection = LongBits.Selection.ofMask(mask);
+            var compressor = selection.compressor();
+            var expander = selection.expander();
+            var selectedBits = compressor.andThen(expander);
+            var packedBits = expander.andThen(compressor);
+            long packedMask = Long.compress(-1L, mask);
+
+            assertEquals(packedMask, compressor.rearrange(-1L));
+            assertEquals(mask, expander.rearrange(-1L));
+            for (int bit = 0; bit < Long.SIZE; bit++) {
+                long word = 1L << bit;
+                assertEquals(Long.compress(word, mask), compressor.rearrange(word));
+                assertEquals(Long.expand(word, mask), expander.rearrange(word));
+                assertEquals(word & mask, selectedBits.rearrange(word));
+                assertEquals(word & packedMask, packedBits.rearrange(word));
+            }
+        }
+    }
+
+    @Test
     void highToLowSelections() {
         assertEquals(0, IntBits.Selection.highToLow().build().expand(-1));
         assertEquals(0L, LongBits.Selection.highToLow().build().expand(-1L));
@@ -490,6 +539,128 @@ class BitRecipesTest {
         var longShuffle = LongBits.Shuffle.ofBytes(longSources);
         longSources[0] = LongBits.Shuffle.ZERO;
         assertEquals(0xDC10_5400_9898_FFFEL, longShuffle.rearrange(0xFEDC_BA98_7654_3210L));
+    }
+
+    @Test
+    void biShuffleFactories() {
+        int[] intSources = boundarySources(Integer.SIZE);
+        var intBits = IntBits.BiShuffle.ofBits(intSources);
+        Arrays.fill(intSources, 0);
+        assertEquals(Integer.MIN_VALUE | 0b01001, intBits.rearrange(Integer.MIN_VALUE | 1, 0));
+        assertEquals(Integer.MIN_VALUE | 0b10110, intBits.rearrange(0, Integer.MIN_VALUE | 1));
+
+        int[] longSources = boundarySources(Long.SIZE);
+        var longBits = LongBits.BiShuffle.ofBits(longSources);
+        Arrays.fill(longSources, 0);
+        assertEquals(Long.MIN_VALUE | 0b01001, longBits.rearrange(Long.MIN_VALUE | 1, 0L));
+        assertEquals(Long.MIN_VALUE | 0b10110, longBits.rearrange(0L, Long.MIN_VALUE | 1));
+
+        int[] bytes = {3, 4, 7, 0};
+        var ints = IntBits.BiShuffle.ofBytes(bytes);
+        Arrays.fill(bytes, IntBits.BiShuffle.ONE);
+        assertEquals(0x4488_5511, ints.rearrange(0x1122_3344, 0x8855_6655));
+        assertEquals(-1, IntBits.BiShuffle.ofBytes(bytes).rearrange(0, 0));
+
+        int[] longBytes = {15, 7, 8, 0, LongBits.BiShuffle.ZERO, LongBits.BiShuffle.ONE, 8, 15};
+        var longs = LongBits.BiShuffle.ofBytes(longBytes);
+        Arrays.fill(longBytes, LongBits.BiShuffle.ZERO);
+        assertEquals(0x9900_FF00_8800_1199L, longs.rearrange(0x1122_3344_5566_7788L, 0x99AA_BBCC_DDEE_FF00L));
+        assertEquals(0L, LongBits.BiShuffle.ofBytes(longBytes).rearrange(-1L, -1L));
+    }
+
+    // Exercise both ends of each input and select the second word's low bit twice.
+    private static int[] boundarySources(int width) {
+        int[] sources = new int[width];
+        Arrays.fill(sources, IntBits.ShuffleMapping.ZERO);
+        sources[0] = width - 1;
+        sources[1] = width;
+        sources[2] = 2 * width - 1;
+        sources[3] = 0;
+        sources[4] = width;
+        sources[width - 1] = IntBits.ShuffleMapping.ONE;
+        return sources;
+    }
+
+    @Test
+    void invalidBiShuffleFactories() {
+        checkInvalidBiSources(Integer.SIZE, IntBits.BiShuffle::ofBits);
+        checkInvalidBiSources(Integer.BYTES, IntBits.BiShuffle::ofBytes);
+        checkInvalidBiSources(Long.SIZE, LongBits.BiShuffle::ofBits);
+        checkInvalidBiSources(Long.BYTES, LongBits.BiShuffle::ofBytes);
+    }
+
+    private static void checkInvalidBiSources(int length, Consumer<int[]> factory) {
+        assertThrows(NullPointerException.class, () -> factory.accept(null));
+        for (int wrongLength : new int[] {0, length - 1, length + 1, length * 2}) {
+            assertThrows(IllegalArgumentException.class, () -> factory.accept(new int[wrongLength]));
+        }
+        int[] sources = new int[length];
+        for (int invalid : new int[] {-3, 2 * length, Integer.MIN_VALUE, Integer.MAX_VALUE}) {
+            sources[length - 1] = invalid;
+            assertThrows(IllegalArgumentException.class, () -> factory.accept(sources));
+        }
+    }
+
+    @Test
+    void shuffleComposition() {
+        var identity = IntBits.Shuffle.ofBytes(0, 1, 2, 3);
+        var reverse = IntBits.Shuffle.ofBytes(3, 2, 1, 0);
+        var repeat = IntBits.Shuffle.ofBytes(0, 0, IntBits.Shuffle.ONE, IntBits.Shuffle.ZERO);
+        int input = 0x1122_3344;
+        IntBits.Shuffle composed = reverse.andThen(repeat);
+        assertEquals(0x00FF_1111, composed.rearrange(input));
+        assertEquals(0x4444_FF00, repeat.andThen(reverse).rearrange(input));
+        assertEquals(input, reverse.andThen(reverse.inverse()).rearrange(input));
+        assertThrows(IllegalStateException.class, composed::inverse);
+
+        var withAlpha = IntBits.BiShuffle.ofBytes(0, 1, 2, 4);
+        var pack4444 = IntBits.Shuffle.fromVerilogExpression(
+                "{16'b0, word[31:28], word[23:20], word[15:12], word[7:4]}");
+        IntBits.BiShuffle packed = withAlpha.andThen(pack4444);
+        assertEquals(0xA135, packed.rearrange(0xFE12_3456, 0xAB));
+        assertEquals("{16'b0, second[7:4], first[23:20], first[15:12], first[7:4]}",
+                packed.toVerilogExpression("rearrange"));
+        IntBits.ShuffleMapping mapping = packed;
+        var chained = assertInstanceOf(IntBits.BiShuffle.class, mapping.andThen(identity));
+        assertEquals(0xA135, chained.rearrange(0xFE12_3456, 0xAB));
+        assertThrows(NullPointerException.class, () -> mapping.andThen(null));
+        assertThrows(NullPointerException.class, () -> reverse.andThen(null));
+
+        var mixed = LongBits.BiShuffle.ofBytes(8, LongBits.BiShuffle.ONE, 15, 7, 0, 1, 2, 3);
+        var after = LongBits.Shuffle.ofBytes(1, 1, 2, 3, 0, LongBits.Shuffle.ONE, LongBits.Shuffle.ZERO, 2);
+        LongBits.BiShuffle result = mixed.andThen(after);
+        assertEquals(0x8800_FF55_1188_FFFFL, result.rearrange(0x1122_3344_5566_7788L, 0x8877_6655_4433_2255L));
+        LongBits.ShuffleMapping unary = after;
+        var constant = LongBits.Shuffle.fromVerilogExpression("64'h8000000000000000");
+        assertInstanceOf(LongBits.Shuffle.class, unary.andThen(constant));
+        assertEquals(Long.MIN_VALUE, result.andThen(constant).rearrange(-1L, -1L));
+        assertThrows(NullPointerException.class, () -> mixed.andThen(null));
+        assertThrows(NullPointerException.class, () -> unary.andThen(null));
+    }
+
+    @Test
+    void randomShuffleComposition() {
+        var random = new SplittableRandom(0x5AFF1E);
+        for (int i = 0; i < 100; i++) {
+            var intBefore = IntBits.Shuffle.ofBits(random.ints(Integer.SIZE, IntBits.Shuffle.ONE, Integer.SIZE).toArray());
+            var intAfter = IntBits.Shuffle.ofBits(random.ints(Integer.SIZE, IntBits.Shuffle.ONE, Integer.SIZE).toArray());
+            var intPair = IntBits.BiShuffle.ofBits(random.ints(Integer.SIZE, IntBits.BiShuffle.ONE, 2 * Integer.SIZE).toArray());
+            int first = random.nextInt();
+            int second = random.nextInt();
+            assertEquals(intAfter.rearrange(intBefore.rearrange(first)), intBefore.andThen(intAfter).rearrange(first));
+            assertEquals(intAfter.rearrange(intPair.rearrange(first, second)),
+                    intPair.andThen(intAfter).rearrange(first, second));
+
+            var longBefore = LongBits.Shuffle.ofBits(random.ints(Long.SIZE, LongBits.Shuffle.ONE, Long.SIZE).toArray());
+            var longAfter = LongBits.Shuffle.ofBits(random.ints(Long.SIZE, LongBits.Shuffle.ONE, Long.SIZE).toArray());
+            var longPair = LongBits.BiShuffle.ofBits(random.ints(Long.SIZE, LongBits.BiShuffle.ONE, 2 * Long.SIZE).toArray());
+            long longFirst = random.nextLong();
+            long longSecond = random.nextLong();
+            assertEquals(longAfter.rearrange(longBefore.rearrange(longFirst)),
+                    longBefore.andThen(longAfter).rearrange(longFirst));
+            assertEquals(longAfter.rearrange(longPair.rearrange(longFirst, longSecond)),
+                    longPair.andThen(longAfter).rearrange(longFirst, longSecond));
+        }
     }
 
     @Test

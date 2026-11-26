@@ -889,6 +889,9 @@ bool SuperWord::have_similar_inputs(Node* s1, Node* s2) {
         if (!s1_in->as_Phi()->is_tripcount(T_INT)) return false;
       } else {
         if (s1_in->Opcode() != s2_in->Opcode()) return false;
+        // SuperWord broadcasts a single constant per input. Reject mismatched
+        // constants here so the nodes remain available for compatible pairs.
+        if (s1_in->is_Con() && s1_in != s2_in) return false;
       }
     }
   }

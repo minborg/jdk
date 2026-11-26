@@ -65,6 +65,11 @@ public final class LongBitsImpl {
         return new IndexedField(firstBit, strideBits, count, lowMask(width));
     }
 
+    public static LongBits.IndexedField indexedFieldFromVerilogExpression(String partSelect, int count) {
+        var layout = VerilogPartSelectParser.parse(partSelect, Long.SIZE);
+        return ofIndexedField(layout.firstBit(), layout.width(), layout.stride(), count);
+    }
+
     public static LongBits.Selection selectionOfMask(long mask) {
         return new Selection(mask);
     }
@@ -79,6 +84,18 @@ public final class LongBitsImpl {
 
     public static LongBits.Shuffle shuffleFromVerilogExpression(String expression) {
         return new Shuffle(VerilogShuffleParser.parse(Long.SIZE, expression));
+    }
+
+    public static LongBits.BiShuffle biShuffleFromVerilogExpression(String expression, String firstName, String secondName) {
+        return new BiShuffle(VerilogShuffleParser.parse(Long.SIZE, expression, firstName, secondName));
+    }
+
+    public static LongBits.BiShuffle biShuffleOfBits(int[] sourceBits) {
+        return new BiShuffle(BitShuffle.Pair.ofBits(Long.SIZE, sourceBits));
+    }
+
+    public static LongBits.BiShuffle biShuffleOfBytes(int[] sourceBytes) {
+        return new BiShuffle(BitShuffle.Pair.ofBytes(Long.SIZE, sourceBytes));
     }
 
     public static LongBits.Shuffle shuffleOfBits(int[] sourceBits) {
@@ -301,8 +318,18 @@ public final class LongBitsImpl {
         }
 
         @Override
+        public LongBits.Shuffle compressor() {
+            return new LongBitsImpl.Shuffle(new BitShuffle(BitShuffle.compressorSources(Long.SIZE, mask)));
+        }
+
+        @Override
         public long expand(long value) {
             return Long.expand(value, mask);
+        }
+
+        @Override
+        public LongBits.Shuffle expander() {
+            return new LongBitsImpl.Shuffle(new BitShuffle(BitShuffle.expanderSources(Long.SIZE, mask)));
         }
 
         @Override
@@ -335,8 +362,37 @@ public final class LongBitsImpl {
         }
 
         @Override
+        public LongBits.Shuffle andThen(LongBits.Shuffle after) {
+            return new LongBitsImpl.Shuffle(mapping.andThen(((LongBitsImpl.Shuffle) after).mapping));
+        }
+
+        @Override
         public LongBits.Shuffle inverse() {
             return new LongBitsImpl.Shuffle(mapping.inverse());
+        }
+    }
+
+    @TrustFinalFields
+    public static final class BiShuffle implements LongBits.BiShuffle {
+        private final BitShuffle.Pair mapping;
+
+        private BiShuffle(BitShuffle.Pair mapping) {
+            this.mapping = mapping;
+        }
+
+        @Override
+        public String toVerilogExpression(String methodName, String... parameterNames) {
+            return mapping.toVerilogExpression(methodName, parameterNames);
+        }
+
+        @Override
+        public LongBits.BiShuffle andThen(LongBits.Shuffle after) {
+            return new LongBitsImpl.BiShuffle(mapping.andThen(((LongBitsImpl.Shuffle) after).mapping));
+        }
+
+        @Override
+        public long rearrange(long first, long second) {
+            return mapping.first.rearrange(first) | mapping.second.rearrange(second);
         }
     }
 

@@ -200,7 +200,15 @@ public class PixelConverter {
                 IntBits.Shuffle.repeatToWidth(GREEN, Byte.SIZE),  // GG
                 IntBits.Shuffle.repeatToWidth(BLUE,  Byte.SIZE)); // BB
 
+        // Select the RGB565 bits and replicate them back into opaque ARGB in one shuffle.
+        private static final IntBits.Shuffle QUANTIZE = RGB565.compressor().andThen(WIDEN);
+
         private Ushort565Rgb() {}
+
+        /** Returns the opaque ARGB color obtained by packing to RGB565 and widening again. */
+        public static int quantize(int argb) {
+            return QUANTIZE.rearrange(argb);
+        }
 
         public int rgbToPixel(int rgb, ColorModel cm) {
             return RGB565.compress(rgb);

@@ -1070,6 +1070,10 @@ bool PhaseIterGVN::needs_deep_revisit(const Node* n) const {
   if (n->is_Load()) {
     return true;
   }
+  // OR folding inspects shifts, masks and their use counts below the immediate inputs.
+  if (n->Opcode() == Op_OrI || n->Opcode() == Op_OrL) {
+    return AddNode::is_bitwise_or_candidate(n, n->Opcode() == Op_OrI ? T_INT : T_LONG);
+  }
   // CmpPNode::sub() -> detect_ptr_independence() -> all_controls_dominate()
   // walks CFG dominator relationships extensively. This only triggers when
   // both inputs are oop pointers (subnode.cpp:984).

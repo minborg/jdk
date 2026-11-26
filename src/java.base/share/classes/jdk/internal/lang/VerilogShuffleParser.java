@@ -26,33 +26,41 @@
 package jdk.internal.lang;
 
 import java.util.ArrayDeque;
-import java.util.regex.Matcher;
 
-/** Parses single-input Verilog wiring directly into a shuffle's source-bit mapping. */
-final class VerilogShuffleParser {
-    private final String expression;
-    private final Matcher identifier;
+/** Parses Verilog wiring directly into a shuffle's source-bit mapping. */
+final class VerilogShuffleParser extends VerilogParser {
     private final int[] bits;
-    private String signal;
-    private int position;
+    // A null second name denotes an inferred, single input.
+    private final String secondName;
+    private String firstName;
     // Verilog lists the most significant bits first. Fill the mapping from the end.
     private int remaining;
 
-    private VerilogShuffleParser(int size, String expression) {
-        this.expression = expression;
-        this.identifier = VerilogExpression.SIMPLE_IDENTIFIER.matcher(expression);
+    private VerilogShuffleParser(int size, String expression, String firstName, String secondName) {
+        super(expression);
+        this.firstName = firstName;
+        this.secondName = secondName;
         this.bits = new int[size];
         this.remaining = size;
     }
 
     static BitShuffle parse(int size, String expression) {
-        return new VerilogShuffleParser(size, expression).parse();
+        return new BitShuffle(new VerilogShuffleParser(size, expression, null, null).parse());
+    }
+
+    static BitShuffle.Pair parse(int size, String expression, String firstName, String secondName) {
+        VerilogExpression.checkSignalName(firstName);
+        VerilogExpression.checkSignalName(secondName);
+        if (firstName.equals(secondName)) {
+            throw new IllegalArgumentException("Expected two distinct input names");
+        }
+        return new BitShuffle.Pair(new VerilogShuffleParser(size, expression, firstName, secondName).parse());
     }
 
     // copies is positive only for a replication, which has an additional closing brace.
     private record Group(char close, int end, int copies) {}
 
-    private BitShuffle parse() {
+    private int[] parse() {
         var groups = new ArrayDeque<Group>();
         while (true) {
             if (take('{')) {
@@ -89,14 +97,11 @@ final class VerilogShuffleParser {
                 }
             }
             if (groups.isEmpty()) {
-                skipSpace();
-                if (position != expression.length()) {
-                    throw error("Unexpected trailing input");
-                }
+                requireEnd();
                 if (remaining != 0) {
                     throw error("Expected " + bits.length + " result bits, got " + (bits.length - remaining));
                 }
-                return new BitShuffle(bits);
+                return bits;
             }
         }
     }
@@ -119,28 +124,17 @@ final class VerilogShuffleParser {
     }
 
     private void signal() {
-        String name;
-        if (take('\\')) {
-            int start = position;
-            while (peek() >= '!' && peek() <= '~') {
-                position++;
-            }
-            if (position == start || !isSpace(peek())) {
-                throw error("Expected a whitespace-terminated escaped identifier");
-            }
-            name = expression.substring(start, position);
-        } else {
-            identifier.region(position, expression.length());
-            if (!identifier.lookingAt() || VerilogExpression.isKeyword(identifier.group())) {
-                throw error("Expected a signal name or sized literal");
-            }
-            name = identifier.group();
-            position = identifier.end();
+        String name = identifier();
+        if (firstName == null) {
+            firstName = name;
         }
-        if (signal != null && !signal.equals(name)) {
-            throw error("Expected a single input signal");
+        int sourceBase = 0;
+        if (!name.equals(firstName)) {
+            if (!name.equals(secondName)) {
+                throw error("Unbound input signal: " + name);
+            }
+            sourceBase = bits.length;
         }
-        signal = name;
         int high = bits.length - 1;
         int low = 0;
         if (take('[')) {
@@ -152,7 +146,7 @@ final class VerilogShuffleParser {
             }
         }
         int width = high - low + 1;
-        BitShuffle.appendField(bits, reserve(width), low, width);
+        BitShuffle.appendField(bits, reserve(width), sourceBase + low, width);
     }
 
     private void literal() {
@@ -193,22 +187,7 @@ final class VerilogShuffleParser {
     }
 
     private int number() {
-        skipSpace();
-        if (!isDecimal(peek())) {
-            throw error("Expected a decimal number");
-        }
-        int value = 0;
-        do {
-            value = 10 * value + peek() - '0';
-            if (value > bits.length) {
-                throw error("Number exceeds " + bits.length);
-            }
-            position++;
-            while (peek() == '_') {
-                position++;
-            }
-        } while (isDecimal(peek()));
-        return value;
+        return (int) decimal(bits.length);
     }
 
     private int reserve(int width) {
@@ -217,42 +196,5 @@ final class VerilogShuffleParser {
         }
         remaining -= width;
         return remaining;
-    }
-
-    private char peek() {
-        return position < expression.length() ? expression.charAt(position) : '\0';
-    }
-
-    private static boolean isDecimal(char c) {
-        return c >= '0' && c <= '9';
-    }
-
-    private static boolean isSpace(char c) {
-        return c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\f';
-    }
-
-    private void skipSpace() {
-        while (isSpace(peek())) {
-            position++;
-        }
-    }
-
-    private boolean take(char c) {
-        skipSpace();
-        if (peek() != c) {
-            return false;
-        }
-        position++;
-        return true;
-    }
-
-    private void require(char c) {
-        if (!take(c)) {
-            throw error("Expected '" + c + "'");
-        }
-    }
-
-    private IllegalArgumentException error(String message) {
-        return new IllegalArgumentException(message + " at index " + position);
     }
 }

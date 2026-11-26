@@ -35,8 +35,8 @@ import jdk.internal.vm.annotation.TrustFinalFields;
  */
 @TrustFinalFields
 final class BitShuffle {
-    private static final int ZERO = IntBits.Shuffle.ZERO;
-    private static final int ONE = IntBits.Shuffle.ONE;
+    private static final int ZERO = IntBits.ShuffleMapping.ZERO;
+    private static final int ONE = IntBits.ShuffleMapping.ONE;
 
     private final int[] sourceBits;
     private final long ones;
@@ -45,18 +45,45 @@ final class BitShuffle {
     @Stable
     private final int[] encodedShifts;
 
-    static BitShuffle ofBits(int wordSize, int[] sourceBits) {
-        if (sourceBits.length != wordSize) {
-            throw new IllegalArgumentException("Expected " + wordSize + " source bits");
+    static int[] compressorSources(int wordSize, long mask) {
+        int[] sources = new int[wordSize];
+        int packed = 0;
+        for (int bit = 0; bit < wordSize; bit++) {
+            if ((mask & (1L << bit)) != 0) {
+                sources[packed++] = bit;
+            }
         }
+        Arrays.fill(sources, packed, wordSize, ZERO);
+        return sources;
+    }
+
+    static int[] expanderSources(int wordSize, long mask) {
+        int[] sources = new int[wordSize];
+        int packed = 0;
+        for (int bit = 0; bit < wordSize; bit++) {
+            sources[bit] = (mask & (1L << bit)) != 0 ? packed++ : ZERO;
+        }
+        return sources;
+    }
+
+    static BitShuffle ofBits(int wordSize, int[] sourceBits) {
+        checkLength(sourceBits.length, wordSize, "bits");
         return new BitShuffle(sourceBits.clone());
     }
 
     static BitShuffle ofBytes(int wordSize, int[] sourceBytes) {
-        int byteCount = wordSize / Byte.SIZE;
-        if (sourceBytes.length != byteCount) {
-            throw new IllegalArgumentException("Expected " + byteCount + " source bytes");
+        return new BitShuffle(expandBytes(wordSize, 1, sourceBytes));
+    }
+
+    private static void checkLength(int length, int expected, String unit) {
+        if (length != expected) {
+            throw new IllegalArgumentException("Expected " + expected + " source " + unit);
         }
+    }
+
+    private static int[] expandBytes(int wordSize, int inputCount, int[] sourceBytes) {
+        int byteCount = wordSize / Byte.SIZE;
+        checkLength(sourceBytes.length, byteCount, "bytes");
         int[] bits = new int[wordSize];
         for (int i = 0; i < byteCount; i++) {
             int source = sourceBytes[i];
@@ -64,13 +91,13 @@ final class BitShuffle {
             if (source == ZERO || source == ONE) {
                 Arrays.fill(bits, destinationBit, destinationBit + Byte.SIZE, source);
             } else {
-                if (source < 0 || source >= byteCount) {
+                if (source < 0 || source >= inputCount * byteCount) {
                     throw new IllegalArgumentException("Invalid source byte: " + source);
                 }
                 appendField(bits, destinationBit, source * Byte.SIZE, Byte.SIZE);
             }
         }
-        return new BitShuffle(bits);
+        return bits;
     }
 
     static int appendField(int[] sourceBits, int destination, int source, int width) {
@@ -169,6 +196,71 @@ final class BitShuffle {
 
     String toVerilogExpression(String methodName, String[] parameterNames) {
         return VerilogExpression.shuffle(sourceBits, methodName, parameterNames);
+    }
+
+    BitShuffle andThen(BitShuffle after) {
+        return new BitShuffle(compose(sourceBits, after));
+    }
+
+    private static int[] compose(int[] before, BitShuffle after) {
+        int[] result = new int[before.length];
+        for (int i = 0; i < result.length; i++) {
+            int source = after.sourceBits[i];
+            result[i] = source < 0 ? source : before[source];
+        }
+        return result;
+    }
+
+    /** Two disjoint output mappings whose results can be combined with OR. */
+    @TrustFinalFields
+    static final class Pair {
+        final BitShuffle first;
+        final BitShuffle second;
+
+        static Pair ofBits(int wordSize, int[] sourceBits) {
+            checkLength(sourceBits.length, wordSize, "bits");
+            return new Pair(sourceBits);
+        }
+
+        static Pair ofBytes(int wordSize, int[] sourceBytes) {
+            return new Pair(expandBytes(wordSize, 2, sourceBytes));
+        }
+
+        Pair(int[] sources) {
+            int size = sources.length;
+            int[] left = new int[size];
+            int[] right = new int[size];
+            for (int i = 0; i < size; i++) {
+                int source = sources[i];
+                if (source < ONE || source >= 2 * size) {
+                    throw new IllegalArgumentException("Invalid source bit: " + source);
+                }
+                // The first mapping also supplies the literal bits.
+                left[i] = source < size ? source : ZERO;
+                right[i] = source < size ? ZERO : source - size;
+            }
+            first = new BitShuffle(left);
+            second = new BitShuffle(right);
+        }
+
+        String toVerilogExpression(String methodName, String[] parameterNames) {
+            return VerilogExpression.biShuffle(sourceBits(), methodName, parameterNames);
+        }
+
+        Pair andThen(BitShuffle after) {
+            return new Pair(compose(sourceBits(), after));
+        }
+
+        private int[] sourceBits() {
+            int[] sources = first.sourceBits.clone();
+            for (int i = 0; i < sources.length; i++) {
+                int bit = second.sourceBits[i];
+                if (bit != ZERO) {
+                    sources[i] = sources.length + bit;
+                }
+            }
+            return sources;
+        }
     }
 
     BitShuffle inverse() {

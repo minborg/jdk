@@ -1000,6 +1000,148 @@ static Node* rotate_shift(PhaseGVN* phase, Node* lshift, Node* rshift, int mask)
   return nullptr;
 }
 
+// Called for an integer OR. Start a walk only when both operands can route bits.
+bool AddNode::is_bitwise_or_candidate(const Node* n, BasicType bt) {
+  auto is_bitwise = [bt](const Node* input) {
+    if (input == nullptr) return false;
+    const int op = input->Opcode();
+    return op == (bt == T_INT ? Op_OrI : Op_OrL) || op == Op_And(bt) ||
+           op == Op_LShift(bt) || op == Op_URShift(bt) || op == Op_RShift(bt);
+  };
+  return is_bitwise(n->in(1)) && is_bitwise(n->in(2));
+}
+
+// Collect a bounded OR tree of constant shifts and masks of one input. Bits
+// that arrive at the same displacement can share a shift and a mask, even
+// when the original expression first packed them and then unpacked them.
+template <typename U>
+class BitwiseOrSimplifier : public StackObj {
+  static constexpr int width = sizeof(U) * BitsPerByte;
+  static constexpr BasicType bt = width == 32 ? T_INT : T_LONG;
+  static constexpr U all_bits = ~U(0);
+
+  struct Term {
+    int shift;
+    U mask; // In result coordinates.
+  };
+
+  PhaseIterGVN* const _igvn;
+  Term _terms[8];
+  int _count = 0;
+  int _visits = 0;
+  int _old_cost = 0;
+  Node* _source = nullptr;
+  U _literal = 0;
+
+  static U shifted(U bits, int distance) {
+    assert(distance > -width && distance < width, "nonempty contribution");
+    return distance >= 0 ? bits << distance : bits >> -distance;
+  }
+
+  static U constant(Node* n) {
+    return bt == T_INT ? U(n->get_int()) : U(n->get_long());
+  }
+
+  // mask selects bits of n. Moving them by shift places them at the root.
+  // Working backwards through a shift drops bits shifted out at that step,
+  // even when a later shift in the opposite direction cancels its distance.
+  // Only credit operations that lose their last use when the root is replaced.
+  // A shared subtree may still supply bits, but gives no credit for its cost.
+  bool collect(Node* n, U mask, int shift, int depth, bool owned) {
+    if (mask == 0) return true;
+    if (++_visits > 128 || depth > 16 || n == nullptr || n->is_top()) return false;
+    owned = owned && (depth == 0 || n->outcnt() == 1);
+    const int op = n->Opcode();
+    if (op == Op_ConIL(bt)) {
+      _literal |= shifted(constant(n) & mask, shift);
+      return true;
+    }
+    if (op == (bt == T_INT ? Op_OrI : Op_OrL)) {
+      _old_cost += owned;
+      return collect(n->in(1), mask, shift, depth + 1, owned) &&
+             collect(n->in(2), mask, shift, depth + 1, owned);
+    }
+    if (op == Op_And(bt) && n->in(2) != nullptr &&
+        n->in(2)->Opcode() == Op_ConIL(bt)) {
+      _old_cost += owned;
+      return collect(n->in(1), mask & constant(n->in(2)), shift, depth + 1, owned);
+    }
+    if (op == Op_LShift(bt) || op == Op_URShift(bt) || op == Op_RShift(bt)) {
+      if (n->in(1) != nullptr && n->in(2) != nullptr && n->in(2)->Opcode() == Op_ConI) {
+        int count = n->in(2)->get_int() & (width - 1);
+        if (op == Op_LShift(bt)) {
+          _old_cost += owned;
+          return collect(n->in(1), mask >> count, shift + count, depth + 1, owned);
+        }
+        // A signed shift can supply sign-fill bits. Keep it as an opaque
+        // input if any of those bits are needed and the sign may be set.
+        const TypeInteger* input_type = _igvn->type(n->in(1))->isa_integer(bt);
+        if (op == Op_URShift(bt) || (mask & ~(all_bits >> count)) == 0 ||
+            (input_type != nullptr && input_type->lo_as_long() >= 0)) {
+          _old_cost += owned;
+          return collect(n->in(1), mask << count, shift - count, depth + 1, owned);
+        }
+      }
+    }
+
+    if (_source != nullptr && _source != n) return false;
+    _source = n;
+    U result_mask = shifted(mask, shift);
+    for (int i = 0; i < _count; i++) {
+      if (_terms[i].shift == shift) {
+        _terms[i].mask |= result_mask;
+        return true;
+      }
+    }
+    if (_count == ARRAY_SIZE(_terms)) return false;
+    _terms[_count++] = {shift, result_mask};
+    return true;
+  }
+
+  Node* con(U value) const {
+    return _igvn->integercon(bt == T_INT ? jint(value) : jlong(value), bt);
+  }
+
+  static Node* make_or(Node* a, Node* b) {
+    if (bt == T_INT) return new OrINode(a, b);
+    return new OrLNode(a, b);
+  }
+
+public:
+  explicit BitwiseOrSimplifier(PhaseGVN* phase) : _igvn(phase->is_IterGVN()) {}
+
+  Node* simplify(Node* root) {
+    if (!collect(root, all_bits, 0, 0, true) || _count == 0) return nullptr;
+    int cost = _count - 1 + (_literal != 0);
+    for (int i = 0; i < _count; i++) {
+      const Term& t = _terms[i];
+      cost += (t.shift != 0) + (t.mask != shifted(all_bits, t.shift));
+    }
+    if (cost >= _old_cost) return nullptr;
+
+    Node* result = nullptr;
+    for (int i = 0; i < _count; i++) {
+      const Term& t = _terms[i];
+      Node* term = _source;
+      if (t.shift > 0) {
+        term = _igvn->register_new_node_with_optimizer(LShiftNode::make(term, _igvn->intcon(t.shift), bt));
+      } else if (t.shift < 0) {
+        term = _igvn->register_new_node_with_optimizer(URShiftNode::make(term, _igvn->intcon(-t.shift), bt));
+      }
+      if (t.mask != shifted(all_bits, t.shift)) {
+        term = _igvn->register_new_node_with_optimizer(MulNode::make_and(term, con(t.mask), bt));
+      }
+      if (result == nullptr) {
+        result = term;
+      } else {
+        result = _igvn->register_new_node_with_optimizer(make_or(result, term));
+      }
+    }
+    // Ideal must return a new node. For an identity, IGVN removes the OR with zero.
+    return _literal != 0 || result == _source ? make_or(result, con(_literal)) : result;
+  }
+};
+
 Node* OrINode::Ideal(PhaseGVN* phase, bool can_reshape) {
   int lopcode = in(1)->Opcode();
   int ropcode = in(2)->Opcode();
@@ -1011,7 +1153,6 @@ Node* OrINode::Ideal(PhaseGVN* phase, bool can_reshape) {
     if (shift != nullptr) {
       return new RotateLeftNode(in(1)->in(1), shift, TypeInt::INT);
     }
-    return nullptr;
   }
   if (Matcher::match_rule_supported(Op_RotateRight) &&
       lopcode == Op_URShiftI && ropcode == Op_LShiftI && in(1)->in(1) == in(2)->in(1)) {
@@ -1028,6 +1169,11 @@ Node* OrINode::Ideal(PhaseGVN* phase, bool can_reshape) {
     Node* and_a_b = new AndINode(in(1)->in(1), in(2)->in(1));
     Node* tn = phase->transform(and_a_b);
     return AddNode::make_not(phase, tn, T_INT);
+  }
+  if (can_reshape && is_bitwise_or_candidate(this, T_INT)) {
+    if (Node* n = BitwiseOrSimplifier<juint>(phase).simplify(this)) {
+      return n;
+    }
   }
   return AddNode::Ideal(phase, can_reshape);
 }
@@ -1074,7 +1220,6 @@ Node* OrLNode::Ideal(PhaseGVN* phase, bool can_reshape) {
     if (shift != nullptr) {
       return new RotateLeftNode(in(1)->in(1), shift, TypeLong::LONG);
     }
-    return nullptr;
   }
   if (Matcher::match_rule_supported(Op_RotateRight) &&
       lopcode == Op_URShiftL && ropcode == Op_LShiftL && in(1)->in(1) == in(2)->in(1)) {
@@ -1093,6 +1238,11 @@ Node* OrLNode::Ideal(PhaseGVN* phase, bool can_reshape) {
     return AddNode::make_not(phase, tn, T_LONG);
   }
 
+  if (can_reshape && is_bitwise_or_candidate(this, T_LONG)) {
+    if (Node* n = BitwiseOrSimplifier<julong>(phase).simplify(this)) {
+      return n;
+    }
+  }
   return AddNode::Ideal(phase, can_reshape);
 }
 

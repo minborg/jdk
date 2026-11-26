@@ -26,7 +26,6 @@
 package jdk.internal.lang;
 
 import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.List;
 import java.util.Set;
 import java.util.regex.Pattern;
@@ -53,15 +52,19 @@ final class VerilogExpression {
         return KEYWORDS.contains(name);
     }
 
+    static void checkSignalName(String name) {
+        if (name.isEmpty() || !name.chars().allMatch(c -> c >= '!' && c <= '~')) {
+            throw new IllegalArgumentException("Invalid Verilog signal name: " + name);
+        }
+    }
+
     private static String[] names(String[] supplied, String... declared) {
         if (supplied.length > declared.length) {
             throw new IllegalArgumentException("Expected at most " + declared.length + " parameter names");
         }
         for (int i = 0; i < supplied.length; i++) {
             String name = supplied[i];
-            if (name.isEmpty() || !name.chars().allMatch(c -> c >= '!' && c <= '~')) {
-                throw new IllegalArgumentException("Invalid Verilog signal name: " + name);
-            }
+            checkSignalName(name);
             declared[i] = SIMPLE_IDENTIFIER.matcher(name).matches() && !isKeyword(name)
                     ? name : "\\" + name + " ";
         }
@@ -178,35 +181,31 @@ final class VerilogExpression {
     }
 
     static String selection(int size, long mask, String method, String[] supplied) {
-        int[] sources = new int[size];
-        if ("compress".equals(method)) {
-            String word = names(supplied, "word")[0];
-            Arrays.fill(sources, IntBits.Shuffle.ZERO);
-            int packed = 0;
-            for (int bit = 0; bit < size; bit++) {
-                if ((mask & (1L << bit)) != 0) {
-                    sources[packed++] = bit;
-                }
+        String[] p;
+        switch (method) {
+            case "compress" -> {
+                String word = names(supplied, "word")[0];
+                return wiring(BitShuffle.compressorSources(size, mask), word, null);
             }
-            return wiring(sources, word, null);
-        }
-        String[] p = switch (method) {
-            case "expand" -> names(supplied, "value");
-            case "replace" -> names(supplied, "word", "value");
-            case "blend" -> names(supplied, "base", "donor");
+            case "expand" -> {
+                String value = names(supplied, "value")[0];
+                return wiring(BitShuffle.expanderSources(size, mask), value, null);
+            }
+            case "replace" -> p = names(supplied, "word", "value");
+            case "blend" -> p = names(supplied, "base", "donor");
             default -> throw unsupported("selection", method);
-        };
-        boolean expand = method.equals("expand");
+        }
+        int[] sources = new int[size];
         boolean blend = method.equals("blend");
         int packed = 0;
         for (int bit = 0; bit < size; bit++) {
             if ((mask & (1L << bit)) != 0) {
                 sources[bit] = size + (blend ? bit : packed++);
             } else {
-                sources[bit] = expand ? IntBits.Shuffle.ZERO : bit;
+                sources[bit] = bit;
             }
         }
-        return wiring(sources, p[0], p[p.length - 1]);
+        return wiring(sources, p[0], p[1]);
     }
 
     static String shuffle(int[] sources, String method, String[] supplied) {
@@ -214,6 +213,14 @@ final class VerilogExpression {
             throw unsupported("shuffle", method);
         }
         return wiring(sources, names(supplied, "word")[0], null);
+    }
+
+    static String biShuffle(int[] sources, String method, String[] supplied) {
+        if (!method.equals("rearrange")) {
+            throw unsupported("two-input shuffle", method);
+        }
+        String[] p = names(supplied, "first", "second");
+        return wiring(sources, p[0], p[1]);
     }
 
     // Sources 0..size-1 address the first word, size..2*size-1 the second.

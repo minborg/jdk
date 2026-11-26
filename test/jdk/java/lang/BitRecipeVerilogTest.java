@@ -217,4 +217,132 @@ class BitRecipeVerilogTest {
             }
         }
     }
+
+    @Test
+    void biShuffleBindings() {
+        IntBits.BiShuffle alpha = IntBits.Shuffle.fromVerilogExpression(
+                "{alpha[7:0], rgb[23:0]}", "rgb", "alpha");
+        assertEquals(0xab12_3456, alpha.rearrange(0xff12_3456, 0x1234_56ab));
+        assertEquals("{second[7:0], first[23:0]}", alpha.toVerilogExpression("rearrange"));
+        assertEquals("{second[7:0], rgb[23:0]}", alpha.toVerilogExpression("rearrange", "rgb"));
+        assertEquals(Integer.MIN_VALUE, IntBits.Shuffle.fromVerilogExpression("a", "a", "b")
+                .rearrange(Integer.MIN_VALUE, -1));
+        assertEquals(-1L, LongBits.Shuffle.fromVerilogExpression("b", "a", "b").rearrange(0L, -1L));
+        assertEquals(42L, LongBits.Shuffle.fromVerilogExpression("64'd42", "a", "b").rearrange(-1L, -1L));
+
+        LongBits.BiShuffle repeated = LongBits.Shuffle.fromVerilogExpression(
+                "{2{\\wire [63], \\pixel-red [0], 30'd2}}", "pixel-red", "wire");
+        assertEquals(0xc000_0002_c000_0002L, repeated.rearrange(1L, Long.MIN_VALUE));
+        assertEquals(0x4000_0002_4000_0002L, repeated.rearrange(1L, 0L));
+        assertEquals(0x8000_0002_8000_0002L, repeated.rearrange(0L, Long.MIN_VALUE));
+        String expression = repeated.toVerilogExpression("rearrange", "pixel-red", "wire");
+        var parsed = LongBits.Shuffle.fromVerilogExpression(expression, "pixel-red", "wire");
+        assertEquals(repeated.rearrange(1L, -1L), parsed.rearrange(1L, -1L));
+    }
+
+    @Test
+    void parseTwoWordSelectionOperations() {
+        // Existing binary operations provide independent oracles for the source-bit routing.
+        var random = new Random(42);
+        for (long mask : new long[] {0, -1L, Long.MIN_VALUE, 0x8000_0001L, 0x1234_5678_abcd_ef98L}) {
+            var ints = IntBits.Selection.ofMask((int) mask);
+            var longs = LongBits.Selection.ofMask(mask);
+            var blend = IntBits.Shuffle.fromVerilogExpression(ints.toVerilogExpression("blend"), "base", "donor");
+            var replace = LongBits.Shuffle.fromVerilogExpression(longs.toVerilogExpression("replace"), "word", "value");
+            for (int i = 0; i < 50; i++) {
+                long a = random.nextLong();
+                long b = random.nextLong();
+                assertEquals(ints.blend((int) a, (int) b), blend.rearrange((int) a, (int) b));
+                assertEquals(longs.replace(a, b), replace.rearrange(a, b));
+            }
+        }
+    }
+
+    @Test
+    void rejectInvalidBiShuffles() {
+        for (String name : new String[] {"", "two names", "x\n", "π"}) {
+            // Validate the bindings even when the expression uses neither word.
+            assertThrows(IllegalArgumentException.class,
+                    () -> IntBits.Shuffle.fromVerilogExpression("32'b0", name, "b"));
+            assertThrows(IllegalArgumentException.class,
+                    () -> LongBits.Shuffle.fromVerilogExpression("64'b0", "a", name));
+        }
+        assertThrows(IllegalArgumentException.class, () -> IntBits.Shuffle.fromVerilogExpression("a", "a", "a"));
+        assertThrows(IllegalArgumentException.class,
+                () -> LongBits.Shuffle.fromVerilogExpression("{a[63:2], b[1], c[0]}", "a", "b"));
+        assertThrows(IllegalArgumentException.class,
+                () -> IntBits.Shuffle.fromVerilogExpression("{a[31:1], b[32]}", "a", "b"));
+        assertThrows(IllegalArgumentException.class, () -> LongBits.Shuffle.fromVerilogExpression("32'b0", "a", "b"));
+        assertThrows(NullPointerException.class, () -> IntBits.Shuffle.fromVerilogExpression(null, "a", "b"));
+        assertThrows(NullPointerException.class, () -> LongBits.Shuffle.fromVerilogExpression("b", null, "b"));
+        assertThrows(NullPointerException.class, () -> IntBits.Shuffle.fromVerilogExpression("a", "a", null));
+    }
+
+    @Test
+    void parseIndexedPartSelects() {
+        int word = 0x89ab_cdef;
+        var nibbles = IntBits.IndexedField.fromVerilogExpression("word[28 - i * 4 +: 4]", 8);
+        for (int i = 0; i < 8; i++) {
+            int shift = 28 - 4 * i;
+            int value = (word >>> shift) & 15;
+            assertEquals(value, nibbles.extract(word, i));
+            assertEquals(value - 16, nibbles.extractSigned(word, i));
+            assertEquals((word & ~(15 << shift)) | (5 << shift), nibbles.replace(word, i, 0x15));
+        }
+        var bytes = LongBits.IndexedField.fromVerilogExpression("\\word-bits [(\\byte-index  + 1) * 8 - 1 -: 8]", 8);
+        long data = 0x8f7e_6d5c_4b3a_2918L;
+        var expected = LongBits.IndexedField.of(0, 8, 8, 8);
+        for (int i = 0; i < 8; i++) {
+            assertEquals(expected.extract(data, i), bytes.extract(data, i));
+            assertEquals(expected.extractSigned(data, i), bytes.extractSigned(data, i));
+            assertEquals(expected.replace(data, i, -3), bytes.replace(data, i, -3));
+        }
+
+        var overlap = IntBits.IndexedField.fromVerilogExpression("word[7 + 2 * i -: 8]", 3);
+        assertEquals(0xfff, overlap.asSelection().expand(-1));
+        assertEquals((word >>> 4) & 255, overlap.extract(word, 2));
+        // The declared count bounds the index even when more fields would fit.
+        assertThrows(IndexOutOfBoundsException.class, () -> overlap.extract(word, -1));
+        assertThrows(IndexOutOfBoundsException.class, () -> overlap.extractSigned(word, 3));
+        assertThrows(IndexOutOfBoundsException.class, () -> overlap.replace(word, 3, 0));
+    }
+
+    @Test
+    void indexedPartSelectBoundaries() {
+        var full = LongBits.IndexedField.fromVerilogExpression("w[63 -: 64]", Integer.MAX_VALUE);
+        assertEquals(Long.MIN_VALUE, full.extractSigned(Long.MIN_VALUE, Integer.MAX_VALUE - 1));
+        assertEquals(42L, full.replace(-1L, 0, 42L));
+        assertThrows(IndexOutOfBoundsException.class, () -> full.extract(0L, Integer.MAX_VALUE));
+        var top = IntBits.IndexedField.fromVerilogExpression("w[31 + 0 * i +: 1]", Integer.MAX_VALUE);
+        assertEquals(-1, top.extractSigned(Integer.MIN_VALUE, Integer.MAX_VALUE - 1));
+        var backwards = LongBits.IndexedField.fromVerilogExpression("w[63 - i -: 1]", 64);
+        assertEquals(1L, backwards.extract(1L, 63));
+        assertEquals(0L, backwards.extract(1L, 0));
+        var extreme = IntBits.IndexedField.fromVerilogExpression("w[i * -2_147_483_648 +: 32]", 1);
+        assertEquals(-42, extreme.extract(-42, 0));
+        assertThrows(IndexOutOfBoundsException.class, () -> extreme.extract(0, 1));
+        var nested = IntBits.IndexedField.fromVerilogExpression("w[" + "(".repeat(4096) + "i"
+                + ")".repeat(4096) + " +: 1]", 32);
+        assertEquals(1, nested.extract(Integer.MIN_VALUE, 31));
+    }
+
+    @Test
+    void rejectInvalidPartSelects() {
+        for (String expression : new String[] {"", "w", "w[7:0]", "w[]", "w[i +: 0]", "w[i -: -1]",
+                "w[i +: i]", "w[w +: 2]", "w[i+j +: 1]", "w[i*i +: 1]", "w[i/2 +: 1]",
+                "w[i + : 1]", "w[(i +: 1]", "w[i) +: 1]", "w[(i+) +: 1]", "w[i +: 1] trailing",
+                "wire[i +: 1]", "w[i +: 65]", "w[0 -: 2]", "w[64 +: 1]", "w[2-i*3 +: 1]",
+                "w[2147483648*i +: 1]", "w[9223372036854775807 * 2 +: 1]", "w[99999999999999999999 +: 1]"}) {
+            assertThrows(IllegalArgumentException.class,
+                    () -> IntBits.IndexedField.fromVerilogExpression(expression, 2), expression);
+            assertThrows(IllegalArgumentException.class,
+                    () -> LongBits.IndexedField.fromVerilogExpression(expression, 2), expression);
+        }
+        assertThrows(IllegalArgumentException.class, () -> IntBits.IndexedField.fromVerilogExpression("w[i +: 1]", 0));
+        assertThrows(IllegalArgumentException.class, () -> LongBits.IndexedField.fromVerilogExpression("w[0 +: 1]", -1));
+        assertThrows(IllegalArgumentException.class, () -> IntBits.IndexedField.fromVerilogExpression("w[i*4 +: 4]", 9));
+        assertThrows(IllegalArgumentException.class, () -> LongBits.IndexedField.fromVerilogExpression("w[i +: 1]", Integer.MAX_VALUE));
+        assertThrows(NullPointerException.class, () -> IntBits.IndexedField.fromVerilogExpression(null, 1));
+        assertThrows(NullPointerException.class, () -> LongBits.IndexedField.fromVerilogExpression(null, 1));
+    }
 }

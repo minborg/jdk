@@ -23,7 +23,7 @@
 
 /*
  * @test
- * @summary Round-trip the RGB565 packing and widening expressions used by PixelConverter
+ * @summary Verify RGB565 packing, widening, and composed ARGB quantization in PixelConverter
  * @modules java.desktop/sun.awt.image:+open
  * @run main RGB565VerilogTest
  */
@@ -45,14 +45,21 @@ public class RGB565VerilogTest {
         // Visit every RGB triple, varying the alpha byte as well.
         for (int rgb = 0; rgb < (1 << 24); rgb++) {
             int argb = rgb | (rgb << 24);
-            if (pack.rearrange(argb) != converter.rgbToPixel(argb, null)) {
+            int pixel = converter.rgbToPixel(argb, null);
+            if (pack.rearrange(argb) != pixel) {
                 throw new AssertionError("Packing differs for ARGB %08x".formatted(argb));
+            }
+            if (PixelConverter.Ushort565Rgb.quantize(argb) != converter.pixelToRgb(pixel, null)) {
+                throw new AssertionError("Quantization differs from packing and widening ARGB %08x".formatted(argb));
             }
         }
         for (int alpha = 0; alpha < 256; alpha++) {
             int argb = alpha << 24;
             if (pack.rearrange(argb) != converter.rgbToPixel(argb, null)) {
                 throw new AssertionError("Packing differs for alpha %02x".formatted(alpha));
+            }
+            if (PixelConverter.Ushort565Rgb.quantize(argb) != 0xff00_0000) {
+                throw new AssertionError("Expected opaque black for alpha %02x".formatted(alpha));
             }
         }
         for (int pixel = 0; pixel <= 0xffff; pixel++) {
@@ -61,6 +68,9 @@ public class RGB565VerilogTest {
                     || argb != widen.rearrange(0xffff_0000 | pixel)
                     || pack.rearrange(argb) != pixel) {
                 throw new AssertionError("Widening or repacking differs for RGB565 %04x".formatted(pixel));
+            }
+            if (PixelConverter.Ushort565Rgb.quantize(argb) != argb) {
+                throw new AssertionError("Quantizing changed the widened RGB565 color %04x".formatted(pixel));
             }
         }
     }
