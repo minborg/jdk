@@ -28,52 +28,22 @@ package java.lang;
 import jdk.internal.lang.LongBitsImpl;
 
 /**
- * Descriptors for extracting, moving, and replacing bits in {@code long} values.
+ * Defines descriptors for extracting, comparing, moving, and replacing bits in {@code long} values.
  * Bit positions are numbered from zero, starting with the least significant bit.
  * Descriptors are immutable and can be reused across values.
  *
- * @sealedGraph
+ * @see BitRecipe
  * @since 28
  */
-public sealed interface LongBits
-        permits LongBits.Field, LongBits.IndexedField, LongBits.Selection, LongBits.ShuffleMapping {
-
-    /**
-     * Returns a Verilog-2005 expression describing the result bits of an
-     * instance operation on this descriptor. Operands are packed vectors
-     * numbered down to bit zero, with the width of the declared Java
-     * parameter. The result has the width of the Java return type.
-     *
-     * <p>A field supports {@code extract}, {@code extractSigned}, {@code replace},
-     * {@code offset}, {@code width}, {@code endExclusive}, and {@code mask}.
-     * An indexed field supports {@code extract}, {@code extractSigned}, and
-     * {@code replace}. For an out-of-range index the expression yields unknown
-     * bits ({@code x}). A selection supports {@code compress}, {@code expand},
-     * {@code replace}, and {@code blend}. Both shuffle types support {@code rearrange}.
-     *
-     * <p>Names are substituted in declaration order. Omitted trailing names
-     * retain their declared Java spelling. Each supplied name denotes one
-     * signal and is escaped if required by Verilog.
-     *
-     * @apiNote For example, {@code Field.of(11, 5).toVerilogExpression("extract", "pixel")}
-     * describes the zero-extended slice {@code {59'b0, pixel[15:11]}}.
-     *
-     * @param methodName the Java name of the operation
-     * @param parameterNames zero or more signal names, each consisting of
-     *        one or more printable, non-whitespace ASCII characters
-     * @return the expression
-     * @throws IllegalArgumentException if the operation is unsupported by this
-     *         descriptor, too many names are supplied, or a name is invalid
-     * @throws NullPointerException if the method name, array, or any name is null
-     */
-    String toVerilogExpression(String methodName, String... parameterNames);
+public final class LongBits {
+    private LongBits() {}
 
     /**
      * A contiguous range of bits in a {@code long}.
      *
      * @since 28
      */
-    sealed interface Field extends LongBits, Shuffle.Part permits LongBitsImpl.Field {
+    public sealed interface Field extends BitRecipe, Shuffle.Part permits LongBitsImpl.Field {
         /**
          * Creates a field with the given offset and width.
          *
@@ -201,7 +171,7 @@ public sealed interface LongBits
      *
      * @since 28
      */
-    sealed interface IndexedField extends LongBits permits LongBitsImpl.IndexedField {
+    public sealed interface IndexedField extends BitRecipe permits LongBitsImpl.IndexedField {
         /**
          * Creates an indexed field descriptor. The stride can be negative or
          * zero, and consecutive fields may overlap.
@@ -286,11 +256,60 @@ public sealed interface LongBits
     }
 
     /**
+     * Equal-width, nonoverlapping lanes covering one {@code long} word.
+     * Lane zero occupies the least significant bits. A lane mask has one
+     * bit per lane, with bit zero corresponding to lane zero.
+     * For example, {@code Lanes.ofWidth(8).equalToMask(0x1122_0033_4400_5566L, 0)}
+     * returns {@code 0x24}.
+     *
+     * @since 28
+     */
+    public sealed interface Lanes extends BitRecipe permits LongBitsImpl.Lanes {
+        /**
+         * Creates a layout of lanes of the given bit width.
+         *
+         * @param width the number of bits in each lane
+         * @return the lane layout
+         * @throws IllegalArgumentException if the width is not a positive divisor of {@link Long#SIZE}
+         */
+        static Lanes ofWidth(int width) {
+            return new LongBitsImpl.Lanes(width);
+        }
+
+        /**
+         * Compares each lane with the low lane-width bits of {@code value}.
+         *
+         * @param word the packed lanes
+         * @param value the value to match in every lane
+         * @return a mask with exactly the matching lanes set
+         */
+        long equalToMask(long word, long value);
+
+        /**
+         * Compares corresponding lanes in two words.
+         *
+         * @param first the first packed word
+         * @param second the second packed word
+         * @return a mask with exactly the differing lanes set
+         */
+        long differentMask(long first, long second);
+
+        /**
+         * Finds the lowest numbered lane selected by a mask. Bits above
+         * the last lane are ignored.
+         *
+         * @param mask the lane mask
+         * @return the index of the first selected lane, or the lane count if none is selected
+         */
+        int firstTrue(long mask);
+    }
+
+    /**
      * A mask selecting any subset of the bits in a {@code long}.
      *
      * @since 28
      */
-    sealed interface Selection extends LongBits permits LongBitsImpl.Selection {
+    public sealed interface Selection extends BitRecipe permits LongBitsImpl.Selection {
         /**
          * Creates a builder that selects bits starting at the most significant
          * bit of a {@code long} and proceeds toward the least significant bit.
@@ -298,7 +317,22 @@ public sealed interface LongBits
          * @return a new builder with all {@link Long#SIZE} bits remaining
          */
         static Builder highToLow() {
-            return new LongBitsImpl.SelectionBuilder();
+            return highToLow(Long.SIZE);
+        }
+
+        /**
+         * Creates a builder that selects from the low {@code width} bits of
+         * a word, starting at bit {@code width - 1} and proceeding toward bit
+         * zero. Higher bits are unselected. A width of zero creates a builder
+         * with no bits remaining.
+         *
+         * @param width the number of low bits available to the builder
+         * @return a new builder with {@code width} bits remaining
+         * @throws IllegalArgumentException if {@code width} is negative or
+         *         greater than {@link Long#SIZE}
+         */
+        static Builder highToLow(int width) {
+            return new LongBitsImpl.SelectionBuilder(width);
         }
 
         /**
@@ -444,7 +478,7 @@ public sealed interface LongBits
      * @sealedGraph
      * @since 28
      */
-    sealed interface ShuffleMapping extends LongBits permits Shuffle, BiShuffle {
+    public sealed interface ShuffleMapping extends BitRecipe permits Shuffle, BiShuffle {
         /** Selects a constant zero bit or a byte filled with zero bits. */
         int ZERO = -1;
 
@@ -470,7 +504,85 @@ public sealed interface LongBits
      *
      * @since 28
      */
-    sealed interface Shuffle extends ShuffleMapping permits LongBitsImpl.Shuffle {
+    public sealed interface Shuffle extends ShuffleMapping permits LongBitsImpl.Shuffle {
+        /**
+         * Creates a builder for wiring individual output bits in any order.
+         * For example, {@code Shuffle.builder().output(1).from(3).output(0).from(7).build()}
+         * copies two source bits into the low two bits of the result.
+         *
+         * @return an empty builder
+         */
+        static Builder builder() {
+            return new LongBitsImpl.ShuffleBuilder();
+        }
+
+        /**
+         * A builder for a {@link Shuffle}. Each output can be assigned once.
+         * Unassigned outputs supply zero. Multiple outputs can read the same input bit.
+         *
+         * @since 28
+         */
+        sealed interface Builder permits LongBitsImpl.ShuffleBuilder {
+            /**
+             * Selects an output bit. The output is assigned when its source or
+             * constant is specified. Multiple selections may be held at once.
+             *
+             * @param outputBit the result bit index, from 0 through 63
+             * @return a selection bound to this output and builder
+             * @throws IllegalArgumentException if the index is out of range
+             */
+            Output output(int outputBit);
+
+            /**
+             * Selects outputs to receive the same input bit or constant. For example,
+             * {@code builder.output(0, 3, 7).from(5)} copies bit 5 of the input
+             * word to outputs 0, 3, and 7. An empty selection assigns no outputs.
+             * If any selected output has already been assigned when the source is
+             * specified, the assignment fails and the builder retains its previous wiring.
+             *
+             * @param outputBits distinct result bit indices, each from 0 through 63
+             * @return a selection bound to these outputs and this builder
+             * @throws IllegalArgumentException if an index is out of range or repeated
+             * @throws NullPointerException if {@code outputBits} is null
+             */
+            Output output(int... outputBits);
+
+            /**
+             * Returns an immutable snapshot of the current wiring. The builder
+             * can be used to assign additional outputs after this call.
+             *
+             * @return the shuffle
+             */
+            Shuffle build();
+
+            /**
+             * A selection of output bits to assign together.
+             *
+             * @since 28
+             */
+            sealed interface Output permits LongBitsImpl.ShuffleOutput {
+                /**
+                 * Copies a bit from the input word to each selected output.
+                 *
+                 * @param inputBit the source bit index, from 0 through 63
+                 * @return the enclosing builder
+                 * @throws IllegalArgumentException if the index is out of range
+                 * @throws IllegalStateException if any selected output is already assigned
+                 */
+                Builder from(int inputBit);
+
+                /**
+                 * Assigns the same literal bit to each selected output.
+                 *
+                 * @param value the literal bit, zero or one
+                 * @return the enclosing builder
+                 * @throws IllegalArgumentException if the value is outside the range 0 to 1
+                 * @throws IllegalStateException if any selected output is already assigned
+                 */
+                Builder constant(int value);
+            }
+        }
+
         /**
          * An immutable part of a concatenation representing a source field,
          * a repeated source field, or a literal bit pattern.
@@ -546,7 +658,8 @@ public sealed interface LongBits
          * Verilog identifier.
          *
          * <p>Supported forms are a whole signal, a bit or descending range selected
-         * with decimal indices, unsigned sized binary, octal, decimal, or hexadecimal
+         * with decimal or unsized hexadecimal indices (for example, {@code word['h1F:'h0]}),
+         * unsigned sized binary, octal, decimal, or hexadecimal
          * literals with known bits, concatenation, and replication by a positive
          * decimal count. Concatenations are written most significant part first.
          * Parentheses may group expressions. For example, {@code {2{word[31:0]}}}
@@ -572,7 +685,7 @@ public sealed interface LongBits
          * the first and second arguments of {@link BiShuffle#rearrange} in
          * declaration order. The expression may use either, both, or neither.
          * Supply each name as printable, non-whitespace ASCII without Verilog
-         * escaping, as in {@link LongBits#toVerilogExpression}.
+         * escaping, as in {@link BitRecipe#toVerilogExpression}.
          *
          * @param expression the full-word Verilog wiring expression
          * @param firstName the signal name for the first argument
@@ -617,6 +730,33 @@ public sealed interface LongBits
          */
         static Shuffle ofBytes(int... sourceBytes) {
             return LongBitsImpl.shuffleOfBytes(sourceBytes);
+        }
+
+        /** {@return a shuffle that copies every input bit to the same result bit} */
+        static Shuffle identity() {
+            return LongBitsImpl.ShufflePresets.IDENTITY;
+        }
+
+        /**
+         * {@return a shuffle that reverses the order of all bytes in the word}
+         * Applying it has the same effect as {@link Long#reverseBytes(long)}.
+         */
+        static Shuffle reverseBytes() {
+            return LongBitsImpl.ShufflePresets.REVERSE_BYTES;
+        }
+
+        /**
+         * Reverses the order of the lowest {@code byteCount} bytes and fills
+         * all higher result bytes with zeros. The order of bits within each
+         * byte is preserved. A count of zero gives an all-zero result.
+         *
+         * @param byteCount the number of low bytes to reverse
+         * @return the shuffle
+         * @throws IllegalArgumentException if {@code byteCount} is negative
+         *         or greater than {@link Long#BYTES}
+         */
+        static Shuffle reverseLowBytes(int byteCount) {
+            return LongBitsImpl.shuffleReverseLowBytes(byteCount);
         }
 
         /**
@@ -679,7 +819,95 @@ public sealed interface LongBits
      *
      * @since 28
      */
-    sealed interface BiShuffle extends ShuffleMapping permits LongBitsImpl.BiShuffle {
+    public sealed interface BiShuffle extends ShuffleMapping permits LongBitsImpl.BiShuffle {
+        /**
+         * Creates a builder for wiring individual output bits in any order.
+         * For example, {@code BiShuffle.builder().output(1).fromFirst(3).output(0).fromSecond(7).build()}
+         * copies two source bits into the low two bits of the result.
+         *
+         * @return an empty builder
+         */
+        static Builder builder() {
+            return new LongBitsImpl.BiShuffleBuilder();
+        }
+
+        /**
+         * A builder for a {@link BiShuffle}. Each output can be assigned once.
+         * Unassigned outputs supply zero. Multiple outputs can read the same input bit.
+         *
+         * @since 28
+         */
+        sealed interface Builder permits LongBitsImpl.BiShuffleBuilder {
+            /**
+             * Selects an output bit. The output is assigned when its source or
+             * constant is specified. Multiple selections may be held at once.
+             *
+             * @param outputBit the result bit index, from 0 through 63
+             * @return a selection bound to this output and builder
+             * @throws IllegalArgumentException if the index is out of range
+             */
+            Output output(int outputBit);
+
+            /**
+             * Selects outputs to receive the same input bit or constant. For example,
+             * {@code builder.output(0, 3, 7).fromSecond(5)} copies bit 5 of the second input
+             * word to outputs 0, 3, and 7. An empty selection assigns no outputs.
+             * If any selected output has already been assigned when the source is
+             * specified, the assignment fails and the builder retains its previous wiring.
+             *
+             * @param outputBits distinct result bit indices, each from 0 through 63
+             * @return a selection bound to these outputs and this builder
+             * @throws IllegalArgumentException if an index is out of range or repeated
+             * @throws NullPointerException if {@code outputBits} is null
+             */
+            Output output(int... outputBits);
+
+            /**
+             * Returns an immutable snapshot of the current wiring. The builder
+             * can be used to assign additional outputs after this call.
+             *
+             * @return the shuffle
+             */
+            BiShuffle build();
+
+            /**
+             * A selection of output bits to assign together.
+             *
+             * @since 28
+             */
+            sealed interface Output permits LongBitsImpl.BiShuffleOutput {
+                /**
+                 * Copies a bit from the first input word to each selected output.
+                 *
+                 * @param inputBit the source bit index, from 0 through 63
+                 * @return the enclosing builder
+                 * @throws IllegalArgumentException if the index is out of range
+                 * @throws IllegalStateException if any selected output is already assigned
+                 */
+                Builder fromFirst(int inputBit);
+
+                /**
+                 * Copies a bit from the second input word to each selected output.
+                 *
+                 * @param inputBit the source bit index, from 0 through 63
+                 * @return the enclosing builder
+                 * @throws IllegalArgumentException if the index is out of range
+                 * @throws IllegalStateException if any selected output is already assigned
+                 */
+                Builder fromSecond(int inputBit);
+
+                /**
+                 * Assigns the same literal bit to each selected output.
+                 *
+                 * @param value the literal bit, zero or one
+                 * @return the enclosing builder
+                 * @throws IllegalArgumentException if the value is outside the range 0 to 1
+                 * @throws IllegalStateException if any selected output is already assigned
+                 */
+                Builder constant(int value);
+            }
+        }
+
         /**
          * Creates a two-input shuffle with one source per result bit, starting
          * with the least significant result bit. Indices 0 through 63 select

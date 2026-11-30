@@ -138,10 +138,10 @@ final class VerilogShuffleParser extends VerilogParser {
         int high = bits.length - 1;
         int low = 0;
         if (take('[')) {
-            high = number();
-            low = take(':') ? number() : high;
+            high = bitIndex();
+            low = take(':') ? bitIndex() : high;
             require(']');
-            if (high >= bits.length || low > high) {
+            if (low > high) {
                 throw error("Invalid bit selection");
             }
         }
@@ -181,9 +181,16 @@ final class VerilogShuffleParser extends VerilogParser {
         BitShuffle.appendLiteral(bits, reserve(width), value, width);
     }
 
-    private int digit(int radix) {
-        char c = peek();
-        return c < 128 ? Character.digit(c, radix) : -1;
+    private int bitIndex() {
+        int radix = 10;
+        if (take('\'')) {
+            if (peek() != 'h' && peek() != 'H') {
+                throw error("Expected a hexadecimal index");
+            }
+            position++;
+            radix = 16;
+        }
+        return (int) unsignedNumber(radix, bits.length - 1);
     }
 
     private int number() {

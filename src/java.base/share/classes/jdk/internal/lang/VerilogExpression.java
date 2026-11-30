@@ -180,6 +180,33 @@ final class VerilogExpression {
         return "((" + index + " < 32'd" + count + ") ? " + result + " : " + size + "'bx)";
     }
 
+    static String lanes(int size, int width, String method, String[] supplied) {
+        int count = size / width;
+        if (method.equals("firstTrue")) {
+            String mask = names(supplied, "mask")[0];
+            String result = "32'd" + count;
+            for (int lane = count - 1; lane >= 0; lane--) {
+                result = "(" + mask + "[" + lane + "] ? 32'd" + lane + " : " + result + ")";
+            }
+            return result;
+        }
+        boolean equal = method.equals("equalToMask");
+        if (!equal && !method.equals("differentMask")) {
+            throw unsupported("lanes", method);
+        }
+        String[] p = equal ? names(supplied, "word", "value") : names(supplied, "first", "second");
+        var parts = new ArrayList<String>(count + 1);
+        if (count < size) {
+            parts.add((size - count) + "'b0");
+        }
+        for (int lane = count - 1; lane >= 0; lane--) {
+            String left = slice(p[0], size, lane * width, width);
+            String right = slice(p[1], size, equal ? 0 : lane * width, width);
+            parts.add("(" + left + (equal ? " == " : " != ") + right + ")");
+        }
+        return concat(parts);
+    }
+
     static String selection(int size, long mask, String method, String[] supplied) {
         String[] p;
         switch (method) {

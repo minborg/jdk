@@ -61,22 +61,32 @@ abstract class VerilogParser {
     }
 
     final long decimal(long limit) {
+        return unsignedNumber(10, limit);
+    }
+
+    final int digit(int radix) {
+        char c = peek();
+        return c < 128 ? Character.digit(c, radix) : -1;
+    }
+
+    final long unsignedNumber(int radix, long limit) {
         skipSpace();
-        if (!isDecimal(peek())) {
-            throw error("Expected a decimal number");
+        int digit = digit(radix);
+        if (digit < 0) {
+            throw error("Expected a base-" + radix + " digit");
         }
         long value = 0;
         do {
-            int digit = peek() - '0';
-            if (value > limit / 10 || value == limit / 10 && digit > limit % 10) {
+            if (value > limit / radix || value == limit / radix && digit > limit % radix) {
                 throw error("Number exceeds " + limit);
             }
-            value = 10 * value + digit;
+            value = radix * value + digit;
             position++;
             while (peek() == '_') {
                 position++;
             }
-        } while (isDecimal(peek()));
+            digit = digit(radix);
+        } while (digit >= 0);
         return value;
     }
 

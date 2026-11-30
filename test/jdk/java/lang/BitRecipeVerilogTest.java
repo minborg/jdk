@@ -37,14 +37,14 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 class BitRecipeVerilogTest {
     @Test
     void fields() {
-        IntBits red = IntBits.Field.endingAt(16, 5);
+        BitRecipe red = IntBits.Field.endingAt(16, 5);
         assertEquals("{27'b0, word[15:11]}", red.toVerilogExpression("extract"));
         assertEquals("{{27{pixel[15]}}, pixel[15:11]}", red.toVerilogExpression("extractSigned", "pixel"));
         assertEquals("{pixel[31:16], value[4:0], pixel[10:0]}", red.toVerilogExpression("replace", "pixel"));
         assertEquals("{p[31:16], r[4:0], p[10:0]}", red.toVerilogExpression("replace", "p", "r"));
         assertEquals("32'hf800", red.toVerilogExpression("mask"));
 
-        var bit = LongBits.Field.of(63, 1);
+        BitRecipe bit = LongBits.Field.of(63, 1);
         assertEquals("{63'b0, word[63]}", bit.toVerilogExpression("extract"));
         assertEquals("{{63{word[63]}}, word[63]}", bit.toVerilogExpression("extractSigned"));
         assertEquals("{value[0], word[62:0]}", bit.toVerilogExpression("replace"));
@@ -156,6 +156,58 @@ class BitRecipeVerilogTest {
             long input = (long) i << 57;
             assertEquals(field.extractSigned(input), signed.rearrange(input));
         }
+    }
+
+    @Test
+    void editorHexShuffleRoundTrips() {
+        // Expressions copied from the bit wiring editor with Hexadecimal selected.
+        var ints = IntBits.Shuffle.builder()
+                .output(5).constant(1).output(4).from(27).output(3).from(26)
+                .output(2).from(15).output(1).from(15).output(0).from(15).build();
+        var parsedInts = IntBits.Shuffle.fromVerilogExpression("{27'b1, word['h1B:'h1A], {3{word['hF]}}}");
+        assertEquals(ints.toVerilogExpression("rearrange"), parsedInts.toVerilogExpression("rearrange"));
+
+        var longs = LongBits.Shuffle.reverseBytes();
+        var parsedLongs = LongBits.Shuffle.fromVerilogExpression(
+                "{word['h7:'h0], word['hF:'h8], word['h17:'h10], word['h1F:'h18], "
+                + "word['h27:'h20], word['h2F:'h28], word['h37:'h30], word['h3F:'h38]}");
+        assertEquals(longs.toVerilogExpression("rearrange"), parsedLongs.toVerilogExpression("rearrange"));
+        assertEquals(0x27, parsedInts.rearrange(1 << 15));
+        assertEquals(0x80L, parsedLongs.rearrange(Long.MIN_VALUE));
+    }
+
+    @Test
+    void editorHexBiShuffleRoundTrips() {
+        var ints = IntBits.BiShuffle.ofBytes(0, 5, 2, 7);
+        var parsedInts = IntBits.Shuffle.fromVerilogExpression(
+                "{second['h1F:'h18], first['h17:'h10], second['hF:'h8], first['h7:'h0]}", "first", "second");
+        assertEquals(ints.toVerilogExpression("rearrange"), parsedInts.toVerilogExpression("rearrange"));
+
+        var longs = LongBits.BiShuffle.builder().output(4).fromFirst(6).output(2).fromSecond(1)
+                .output(1).fromSecond(0).output(0).fromFirst(63).build();
+        var parsedLongs = LongBits.Shuffle.fromVerilogExpression(
+                "{59'b0, first['h6], 1'b0, second['h1:'h0], first['h3F]}", "first", "second");
+        assertEquals(longs.toVerilogExpression("rearrange"), parsedLongs.toVerilogExpression("rearrange"));
+        assertEquals(0xAB23_EF67, parsedInts.rearrange(0x0123_4567, 0xABCD_EF89));
+        assertEquals(5L, parsedLongs.rearrange(Long.MIN_VALUE, 2L));
+    }
+
+    @Test
+    void hexadecimalIndexBoundsAndSyntax() {
+        // Either range endpoint can be hexadecimal. Letter case and separators are immaterial.
+        assertEquals("word", IntBits.Shuffle.fromVerilogExpression("word['H1_f:0]").toVerilogExpression("rearrange"));
+        assertEquals("word", LongBits.Shuffle.fromVerilogExpression("word[63:'h0]").toVerilogExpression("rearrange"));
+        for (String index : new String[] {"'h", "'h_F", "'hG", "'h1z", "'hx", "'h-1", "0x1", "'b1",
+                "'h20", "'h1_0000_0000_0000_0000"}) {
+            String expression = "{31'b0, word[" + index + "]}";
+            assertThrows(IllegalArgumentException.class, () -> IntBits.Shuffle.fromVerilogExpression(expression),
+                    expression);
+        }
+        for (String range : new String[] {"'h40:'h1", "'h3F:'h40"}) {
+            assertThrows(IllegalArgumentException.class, () -> LongBits.Shuffle.fromVerilogExpression(
+                    "word[" + range + "]"), range);
+        }
+        assertThrows(IllegalArgumentException.class, () -> IntBits.Shuffle.fromVerilogExpression("word['h0:'h1F]"));
     }
 
     @Test

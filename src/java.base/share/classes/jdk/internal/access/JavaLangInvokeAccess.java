@@ -27,6 +27,7 @@ package jdk.internal.access;
 
 import jdk.internal.foreign.abi.NativeEntryPoint;
 
+import java.lang.foreign.BitAccess;
 import java.lang.foreign.MemoryLayout;
 import java.lang.invoke.MethodHandle;
 import java.lang.invoke.MethodType;
@@ -76,6 +77,8 @@ public interface JavaLangInvokeAccess {
      * {@code java.lang.invoke.MethodHandles}.
      */
     VarHandle memorySegmentViewHandle(Class<?> carrier, MemoryLayout enclosing, long alignmentMask, ByteOrder order, boolean constantOffset, long offset);
+
+    VarHandle bitAccessHandle(BitAccess access);
 
     /**
      * Var handle carrier combinator.

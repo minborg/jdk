@@ -31,10 +31,10 @@
 import sun.awt.image.PixelConverter;
 
 public class RGB565VerilogTest {
-    private static IntBits recipe(String name) throws ReflectiveOperationException {
+    private static BitRecipe recipe(String name) throws ReflectiveOperationException {
         var field = PixelConverter.Ushort565Rgb.class.getDeclaredField(name);
         field.setAccessible(true);
-        return (IntBits) field.get(null);
+        return (BitRecipe) field.get(null);
     }
 
     public static void main(String[] args) throws ReflectiveOperationException {

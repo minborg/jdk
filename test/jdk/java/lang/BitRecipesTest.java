@@ -387,17 +387,44 @@ class BitRecipesTest {
                 long tail = fieldMask(0, remaining - group);
                 for (int width = 0; width <= group; width++) {
                     long high = fieldMask(remaining - width, width);
-                    var longs = LongBits.Selection.highToLow().skip(Long.SIZE - remaining);
+                    var longs = LongBits.Selection.highToLow(remaining);
                     var longPrefix = longs.takeHigh(group, width).build();
                     assertEquals(high | tail, longs.take(remaining - group).build().expand(-1L));
                     assertEquals(high, longPrefix.expand(-1L));
                     if (remaining <= Integer.SIZE) {
-                        var ints = IntBits.Selection.highToLow().skip(Integer.SIZE - remaining);
+                        var ints = IntBits.Selection.highToLow(remaining);
                         var intPrefix = ints.takeHigh(group, width).build();
                         assertEquals((int) (high | tail), ints.take(remaining - group).build().expand(-1));
                         assertEquals((int) high, intPrefix.expand(-1));
                     }
                 }
+            }
+        }
+    }
+
+    @Test
+    void highToLowWidthBounds() {
+        for (int width : new int[] {Integer.MIN_VALUE, -1, Integer.SIZE + 1, Integer.MAX_VALUE}) {
+            assertThrows(IllegalArgumentException.class, () -> IntBits.Selection.highToLow(width));
+        }
+        for (int width : new int[] {Integer.MIN_VALUE, -1, Long.SIZE + 1, Integer.MAX_VALUE}) {
+            assertThrows(IllegalArgumentException.class, () -> LongBits.Selection.highToLow(width));
+        }
+
+        // Skipping the high bits of a full-word builder gives the same window.
+        for (int width = 0; width <= Long.SIZE; width++) {
+            int tooWide = width + 1;
+            var longs = LongBits.Selection.highToLow(width);
+            assertThrows(IllegalArgumentException.class, () -> longs.skip(tooWide));
+            var fullLong = LongBits.Selection.highToLow().skip(Long.SIZE - width);
+            assertEquals(fullLong.take(width).build().expand(-1L), longs.take(width).build().expand(-1L));
+            assertThrows(IllegalArgumentException.class, () -> longs.take(1));
+            if (width <= Integer.SIZE) {
+                var ints = IntBits.Selection.highToLow(width);
+                assertThrows(IllegalArgumentException.class, () -> ints.skip(tooWide));
+                var fullInt = IntBits.Selection.highToLow().skip(Integer.SIZE - width);
+                assertEquals(fullInt.take(width).build().expand(-1), ints.take(width).build().expand(-1));
+                assertThrows(IllegalArgumentException.class, () -> ints.take(1));
             }
         }
     }
@@ -542,6 +569,58 @@ class BitRecipesTest {
     }
 
     @Test
+    void intByteShufflePresets() {
+        var identity = IntBits.Shuffle.identity();
+        var reverse = IntBits.Shuffle.reverseBytes();
+        var inverse = reverse.inverse();
+        for (int word : INT_VALUES) {
+            assertEquals(word, identity.rearrange(word));
+            assertEquals(Integer.reverseBytes(word), reverse.rearrange(word));
+            assertEquals(word, inverse.rearrange(reverse.rearrange(word)));
+        }
+
+        for (int count = 0; count <= Integer.BYTES; count++) {
+            var shuffle = IntBits.Shuffle.reverseLowBytes(count);
+            for (int word : INT_VALUES) {
+                int expected = count == 0 ? 0 : Integer.reverseBytes(word) >>> ((Integer.BYTES - count) * Byte.SIZE);
+                assertEquals(expected, shuffle.rearrange(word));
+            }
+            if (count < Integer.BYTES) {
+                assertThrows(IllegalStateException.class, shuffle::inverse);
+            }
+        }
+        for (int invalid : new int[] {Integer.MIN_VALUE, -1, Integer.BYTES + 1, Integer.MAX_VALUE}) {
+            assertThrows(IllegalArgumentException.class, () -> IntBits.Shuffle.reverseLowBytes(invalid));
+        }
+    }
+
+    @Test
+    void longByteShufflePresets() {
+        var identity = LongBits.Shuffle.identity();
+        var reverse = LongBits.Shuffle.reverseBytes();
+        var inverse = reverse.inverse();
+        for (long word : LONG_VALUES) {
+            assertEquals(word, identity.rearrange(word));
+            assertEquals(Long.reverseBytes(word), reverse.rearrange(word));
+            assertEquals(word, inverse.rearrange(reverse.rearrange(word)));
+        }
+
+        for (int count = 0; count <= Long.BYTES; count++) {
+            var shuffle = LongBits.Shuffle.reverseLowBytes(count);
+            for (long word : LONG_VALUES) {
+                long expected = count == 0 ? 0 : Long.reverseBytes(word) >>> ((Long.BYTES - count) * Byte.SIZE);
+                assertEquals(expected, shuffle.rearrange(word));
+            }
+            if (count < Long.BYTES) {
+                assertThrows(IllegalStateException.class, shuffle::inverse);
+            }
+        }
+        for (int invalid : new int[] {Integer.MIN_VALUE, -1, Long.BYTES + 1, Integer.MAX_VALUE}) {
+            assertThrows(IllegalArgumentException.class, () -> LongBits.Shuffle.reverseLowBytes(invalid));
+        }
+    }
+
+    @Test
     void biShuffleFactories() {
         int[] intSources = boundarySources(Integer.SIZE);
         var intBits = IntBits.BiShuffle.ofBits(intSources);
@@ -603,8 +682,8 @@ class BitRecipesTest {
 
     @Test
     void shuffleComposition() {
-        var identity = IntBits.Shuffle.ofBytes(0, 1, 2, 3);
-        var reverse = IntBits.Shuffle.ofBytes(3, 2, 1, 0);
+        var identity = IntBits.Shuffle.identity();
+        var reverse = IntBits.Shuffle.reverseBytes();
         var repeat = IntBits.Shuffle.ofBytes(0, 0, IntBits.Shuffle.ONE, IntBits.Shuffle.ZERO);
         int input = 0x1122_3344;
         IntBits.Shuffle composed = reverse.andThen(repeat);

@@ -66,6 +66,64 @@ final class BitShuffle {
         return sources;
     }
 
+    /** Mutable source map used only while building a shuffle. */
+    abstract static class Wiring {
+        final int[] sources;
+        // Distinguishes explicitly assigned zeros from unassigned outputs.
+        private long assigned;
+
+        Wiring(int wordSize) {
+            sources = new int[wordSize];
+            Arrays.fill(sources, ZERO);
+        }
+
+        private void checkBit(int bit) {
+            if (bit < 0 || bit >= sources.length) {
+                throw new IllegalArgumentException("Bit index out of range: " + bit);
+            }
+        }
+
+        final long outputMask(int output) {
+            checkBit(output);
+            return 1L << output;
+        }
+
+        final long outputMask(int[] outputs) {
+            long mask = 0;
+            for (int output : outputs) {
+                long bit = outputMask(output);
+                if ((mask & bit) != 0) {
+                    throw new IllegalArgumentException("Duplicate output bit: " + output);
+                }
+                mask |= bit;
+            }
+            return mask;
+        }
+
+        final void connect(long outputs, int input, boolean second) {
+            checkBit(input);
+            assign(outputs, second ? sources.length + input : input);
+        }
+
+        final void setConstant(long outputs, int value) {
+            if (value != 0 && value != 1) {
+                throw new IllegalArgumentException("Expected a literal zero or one: " + value);
+            }
+            assign(outputs, value == 0 ? ZERO : ONE);
+        }
+
+        private void assign(long outputs, int source) {
+            long overlap = assigned & outputs;
+            if (overlap != 0) {
+                throw new IllegalStateException("Output bit already assigned: " + Long.numberOfTrailingZeros(overlap));
+            }
+            for (long remaining = outputs; remaining != 0; remaining &= remaining - 1) {
+                sources[Long.numberOfTrailingZeros(remaining)] = source;
+            }
+            assigned |= outputs;
+        }
+    }
+
     static BitShuffle ofBits(int wordSize, int[] sourceBits) {
         checkLength(sourceBits.length, wordSize, "bits");
         return new BitShuffle(sourceBits.clone());
@@ -73,6 +131,19 @@ final class BitShuffle {
 
     static BitShuffle ofBytes(int wordSize, int[] sourceBytes) {
         return new BitShuffle(expandBytes(wordSize, 1, sourceBytes));
+    }
+
+    static BitShuffle reverseLowBytes(int wordSize, int byteCount) {
+        int wordBytes = wordSize / Byte.SIZE;
+        if (byteCount < 0 || byteCount > wordBytes) {
+            throw new IllegalArgumentException("Invalid byte count: " + byteCount);
+        }
+        int[] sources = new int[wordBytes];
+        for (int i = 0; i < byteCount; i++) {
+            sources[i] = byteCount - 1 - i;
+        }
+        Arrays.fill(sources, byteCount, wordBytes, ZERO);
+        return ofBytes(wordSize, sources);
     }
 
     private static void checkLength(int length, int expected, String unit) {

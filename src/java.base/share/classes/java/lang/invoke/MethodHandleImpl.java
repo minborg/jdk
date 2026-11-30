@@ -43,6 +43,7 @@ import sun.invoke.util.Wrapper;
 
 import java.lang.classfile.ClassFile;
 import java.lang.constant.ClassDesc;
+import java.lang.foreign.BitAccess;
 import java.lang.foreign.MemoryLayout;
 import java.lang.invoke.MethodHandles.Lookup;
 import java.lang.reflect.Array;
@@ -1567,6 +1568,11 @@ abstract class MethodHandleImpl {
             @Override
             public VarHandle memorySegmentViewHandle(Class<?> carrier, MemoryLayout enclosing, long alignmentMask, ByteOrder order, boolean constantOffset, long offset) {
                 return VarHandles.memorySegmentViewHandle(carrier, enclosing, alignmentMask, constantOffset, offset, order);
+            }
+
+            @Override
+            public VarHandle bitAccessHandle(BitAccess access) {
+                return BitAccessVarHandle.of(access);
             }
 
             @Override

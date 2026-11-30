@@ -472,7 +472,7 @@ import static java.lang.invoke.MethodHandleStatics.UNSAFE;
  * @since 9
  */
 public abstract sealed class VarHandle implements Constable
-     permits IndirectVarHandle, LazyInitializingVarHandle, SegmentVarHandle,
+     permits IndirectVarHandle, LazyInitializingVarHandle, SegmentVarHandle, BitAccessVarHandle,
              ArrayVarHandle, VarHandles.StaticFieldVarHandle,
              VarHandleByteArrayAsChars.ByteArrayViewVarHandle,
              VarHandleByteArrayAsDoubles.ByteArrayViewVarHandle,

@@ -106,6 +106,21 @@ public final class IntBitsImpl {
         return new Shuffle(BitShuffle.ofBytes(Integer.SIZE, sourceBytes));
     }
 
+    public static final class ShufflePresets {
+        private ShufflePresets() {}
+
+        public static final IntBits.Shuffle IDENTITY = IntBits.Shuffle.ofBytes(0, 1, 2, 3);
+        public static final IntBits.Shuffle REVERSE_BYTES =
+                new Shuffle(BitShuffle.reverseLowBytes(Integer.SIZE, Integer.BYTES));
+    }
+
+    public static IntBits.Shuffle shuffleReverseLowBytes(int byteCount) {
+        if (byteCount == Integer.BYTES) {
+            return ShufflePresets.REVERSE_BYTES;
+        }
+        return new Shuffle(BitShuffle.reverseLowBytes(Integer.SIZE, byteCount));
+    }
+
     public static IntBits.Shuffle shuffleConcatFields(IntBits.Field[] fields) {
         return concat(fields, false);
     }
@@ -280,10 +295,93 @@ public final class IntBitsImpl {
         }
     }
 
+    public static final class ShuffleBuilder extends BitShuffle.Wiring implements IntBits.Shuffle.Builder {
+        public ShuffleBuilder() {
+            super(Integer.SIZE);
+        }
+
+        @Override
+        public Output output(int outputBit) {
+            return new ShuffleOutput(this, outputMask(outputBit));
+        }
+
+        @Override
+        public Output output(int... outputBits) {
+            return new ShuffleOutput(this, outputMask(outputBits));
+        }
+
+        @Override
+        public IntBits.Shuffle build() {
+            return shuffleOfBits(sources);
+        }
+    }
+
+    public record ShuffleOutput(ShuffleBuilder builder, long outputMask) implements IntBits.Shuffle.Builder.Output {
+
+        @Override
+        public ShuffleBuilder from(int inputBit) {
+            builder.connect(outputMask, inputBit, false);
+            return builder;
+        }
+
+        @Override
+        public ShuffleBuilder constant(int value) {
+            builder.setConstant(outputMask, value);
+            return builder;
+        }
+    }
+
+    public static final class BiShuffleBuilder extends BitShuffle.Wiring implements IntBits.BiShuffle.Builder {
+        public BiShuffleBuilder() {
+            super(Integer.SIZE);
+        }
+
+        @Override
+        public Output output(int outputBit) {
+            return new BiShuffleOutput(this, outputMask(outputBit));
+        }
+
+        @Override
+        public Output output(int... outputBits) {
+            return new BiShuffleOutput(this, outputMask(outputBits));
+        }
+
+        @Override
+        public IntBits.BiShuffle build() {
+            return biShuffleOfBits(sources);
+        }
+    }
+
+    public record BiShuffleOutput(BiShuffleBuilder builder, long outputMask) implements IntBits.BiShuffle.Builder.Output {
+
+        @Override
+        public BiShuffleBuilder fromFirst(int inputBit) {
+            builder.connect(outputMask, inputBit, false);
+            return builder;
+        }
+
+        @Override
+        public BiShuffleBuilder fromSecond(int inputBit) {
+            builder.connect(outputMask, inputBit, true);
+            return builder;
+        }
+
+        @Override
+        public BiShuffleBuilder constant(int value) {
+            builder.setConstant(outputMask, value);
+            return builder;
+        }
+    }
+
     @TrustFinalFields
     public static final class SelectionBuilder implements IntBits.Selection.Builder {
-        private int remaining = Integer.SIZE;
+        private int remaining;
         private int mask;
+
+        public SelectionBuilder(int width) {
+            checkRange(0, width, Integer.SIZE);
+            remaining = width;
+        }
 
         @Override
         public IntBits.Selection.Builder takeHigh(int groupWidth, int width) {
@@ -296,6 +394,57 @@ public final class IntBitsImpl {
         @Override
         public IntBits.Selection build() {
             return selectionOfMask(mask);
+        }
+    }
+
+    @TrustFinalFields
+    public static final class Lanes implements IntBits.Lanes {
+        private final int width;
+        private final int count;
+        private final int valueMask;
+        private final int laneOnes;
+        private final int highBits;
+
+        public Lanes(int width) {
+            if (width <= 0 || Integer.SIZE % width != 0) {
+                throw new IllegalArgumentException("Invalid lane width: " + width);
+            }
+            this.width = width;
+            count = Integer.SIZE / width;
+            valueMask = lowMask(width);
+            // (2^wordSize - 1) / (2^width - 1) sets the low bit of every lane.
+            laneOnes = Integer.divideUnsigned(-1, valueMask);
+            highBits = laneOnes << (width - 1);
+        }
+
+        // Adding to the low bits sets the high bit if any low bit was set,
+        // without carrying into the next lane. Only the high bits are consumed.
+        private int markNonzero(int word) {
+            int lowBits = ~highBits;
+            return ((word & lowBits) + lowBits) | word;
+        }
+
+        @Override
+        public int equalToMask(int word, int value) {
+            int broadcast = (value & valueMask) * laneOnes;
+            int matches = ~markNonzero(word ^ broadcast) & highBits;
+            // String and delimiter searches often skip whole words with no matching lanes.
+            return matches == 0 ? 0 : Integer.compress(matches, highBits);
+        }
+
+        @Override
+        public int differentMask(int first, int second) {
+            return Integer.compress(markNonzero(first ^ second), highBits);
+        }
+
+        @Override
+        public int firstTrue(int mask) {
+            return Math.min(Integer.numberOfTrailingZeros(mask), count);
+        }
+
+        @Override
+        public String toVerilogExpression(String methodName, String... parameterNames) {
+            return VerilogExpression.lanes(Integer.SIZE, width, methodName, parameterNames);
         }
     }
 

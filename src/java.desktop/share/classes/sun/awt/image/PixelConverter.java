@@ -177,12 +177,11 @@ public class PixelConverter {
         private static final IntBits.Field GREEN = IntBits.Field.endingAt(RED.offset(), GREEN_BITS);
         private static final IntBits.Field BLUE = IntBits.Field.endingAt(GREEN.offset(), BLUE_BITS);
 
-        // Read 0xAARRGGBB from the top. Skip alpha, then take the high bits
-        // of each color byte. Compress packs these into the low 16 bits as RGB565.
+        // Read the low three bytes of 0xAARRGGBB, starting at the top of red.
+        // Compress packs the high bits of each color byte into a 16-bit RGB565 pixel.
         //
         // {16'b0, rgb[23:19], rgb[15:10], rgb[7:3]}
-        private static final IntBits.Selection RGB565 = IntBits.Selection.highToLow()
-                .skip(Byte.SIZE)
+        private static final IntBits.Selection RGB565 = IntBits.Selection.highToLow(3 * Byte.SIZE)
                 .takeHigh(Byte.SIZE, RED_BITS)
                 .takeHigh(Byte.SIZE, GREEN_BITS)
                 .takeHigh(Byte.SIZE, BLUE_BITS)
@@ -288,8 +287,7 @@ public class PixelConverter {
     public static class Xbgr extends PixelConverter {
         public static final PixelConverter instance = new Xbgr();
 
-        private static final IntBits.Shuffle SWAP_RED_BLUE =
-                IntBits.Shuffle.ofBytes(2, 1, 0, IntBits.Shuffle.ZERO);
+        private static final IntBits.Shuffle SWAP_RED_BLUE = IntBits.Shuffle.reverseLowBytes(3);
 
         private Xbgr() {}
 
