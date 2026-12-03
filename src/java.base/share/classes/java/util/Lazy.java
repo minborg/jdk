@@ -25,7 +25,6 @@
 
 package java.util;
 
-import java.lang.invoke.StableFieldAccessors;
 import java.util.function.Function;
 import java.util.function.IntFunction;
 import java.util.function.Predicate;

@@ -28,10 +28,10 @@
  * @run junit SerializedComputation
  */
 
-import java.lang.invoke.StableFieldAccessors.OfArray;
-import java.lang.invoke.StableFieldAccessors.OfScalar;
 import java.util.ArrayList;
 import java.util.Optional;
+import java.util.StableFieldAccessors.OfArray;
+import java.util.StableFieldAccessors.OfScalar;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;

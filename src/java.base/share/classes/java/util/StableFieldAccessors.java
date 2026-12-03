@@ -23,7 +23,16 @@
  * questions.
  */
 
-package java.lang.invoke;
+package java.util;
+
+import java.lang.invoke.ReflectiveAccessOnly;
+import java.lang.invoke.VarHandle;
+import java.lang.reflect.Field;
+import java.lang.reflect.Modifier;
+import java.util.function.Function;
+import java.util.function.IntFunction;
+import java.util.function.Predicate;
+import java.util.function.Supplier;
 
 import jdk.internal.javac.PreviewFeature;
 import jdk.internal.reflect.CallerSensitive;
@@ -31,11 +40,6 @@ import jdk.internal.reflect.Reflection;
 import sun.invoke.util.VerifyAccess;
 
 import static jdk.internal.invoke.LazyInitializersUtil.*;
-
-import java.lang.reflect.Field;
-import java.lang.reflect.Modifier;
-import java.util.*;
-import java.util.function.*;
 
 /**
  * Factory methods for stable access to fields and array elements.
@@ -339,9 +343,9 @@ import java.util.function.*;
  * computation context. The accessor is shared across all instances, while each
  * instance holds its own cached value:
  * {@snippet lang = java:
- * import java.lang.invoke.StableFieldAccessors;
- * import java.lang.invoke.StableFieldAccessors.OfScalar;
  * import java.lang.invoke.ReflectiveAccessOnly;
+ * import java.util.StableFieldAccessors;
+ * import java.util.StableFieldAccessors.OfScalar;
  *
  * class StringCache {
  *
@@ -406,9 +410,9 @@ import java.util.function.*;
  * <h3 id="indexed-caches">Indexed caches</h3>
  * An array accessor caches a separate value at each index:
  * {@snippet lang = java:
- * import java.lang.invoke.StableFieldAccessors;
- * import java.lang.invoke.StableFieldAccessors.OfArray;
  * import java.lang.invoke.ReflectiveAccessOnly;
+ * import java.util.StableFieldAccessors;
+ * import java.util.StableFieldAccessors.OfArray;
  *
  * class ArrayCache {
  *
@@ -482,9 +486,9 @@ import java.util.function.*;
  * A static array accessor selects an array field shared by the class. Access supplies
  * the index, with null placeholders for the receiver and computation context:
  * {@snippet lang = java:
- * import java.lang.invoke.StableFieldAccessors;
- * import java.lang.invoke.StableFieldAccessors.OfArray;
  * import java.lang.invoke.ReflectiveAccessOnly;
+ * import java.util.StableFieldAccessors;
+ * import java.util.StableFieldAccessors.OfArray;
  *
  * class StaticArrayCache {
  *
@@ -515,11 +519,11 @@ import java.util.function.*;
  * import java.io.IOException;
  * import java.io.UncheckedIOException;
  * import java.lang.invoke.ReflectiveAccessOnly;
- * import java.lang.invoke.StableFieldAccessors;
- * import java.lang.invoke.StableFieldAccessors.OfScalar;
  * import java.nio.file.Files;
  * import java.nio.file.Path;
  * import java.util.Objects;
+ * import java.util.StableFieldAccessors;
+ * import java.util.StableFieldAccessors.OfScalar;
  *
  * class ConfigurationText {
  *

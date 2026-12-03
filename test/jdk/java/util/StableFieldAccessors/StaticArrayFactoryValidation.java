@@ -29,7 +29,7 @@
  */
 
 import java.lang.invoke.ReflectiveAccessOnly;
-import java.lang.invoke.StableFieldAccessors;
+import java.util.StableFieldAccessors;
 
 import org.junit.jupiter.api.Test;
 

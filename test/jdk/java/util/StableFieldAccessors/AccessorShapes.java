@@ -29,12 +29,12 @@
  */
 
 import java.lang.invoke.ReflectiveAccessOnly;
-import java.lang.invoke.StableFieldAccessors;
-import java.lang.invoke.StableFieldAccessors.OfArray;
-import java.lang.invoke.StableFieldAccessors.OfScalar;
 import java.util.Arrays;
 import java.util.Optional;
 import java.util.Set;
+import java.util.StableFieldAccessors;
+import java.util.StableFieldAccessors.OfArray;
+import java.util.StableFieldAccessors.OfScalar;
 import java.util.stream.Collectors;
 
 import org.junit.jupiter.api.Test;
