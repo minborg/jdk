@@ -23,13 +23,13 @@
 
 /*
  * @test
- * @summary Stable accessor context tokens must represent reference types
+ * @summary Lazy initializer context tokens must represent reference types
  * @enablePreview
  * @run junit ContextTypeValidation
  */
 
 import java.lang.invoke.ReflectiveAccessOnly;
-import java.util.StableFieldAccessors;
+import java.util.LazyInitializers;
 
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
@@ -72,7 +72,7 @@ public class ContextTypeValidation {
 
     @ParameterizedTest
     @EnumSource(Factory.class)
-    void referenceContextTypesReachPrototypeStub(Factory factory) {
+    void referenceContextTypesPassValidation(Factory factory) {
         // Contexts are not storage element types. Interfaces, value classes,
         // and arrays (including primitive and multidimensional arrays) are valid.
         // Void.class is a reference type, unlike void.class.
@@ -80,23 +80,27 @@ public class ContextTypeValidation {
                 Object.class, String.class, CharSequence.class, ValueContext.class,
                 String[].class, int[].class, String[][].class, Void.class
         }) {
-            assertThrows(UnsupportedOperationException.class,
-                    () -> create(factory, contextType), contextType.getTypeName());
+            if (factory == Factory.INSTANCE_FIELD || factory == Factory.INSTANCE_ARRAY) {
+                create(factory, contextType);
+            } else {
+                assertThrows(UnsupportedOperationException.class,
+                        () -> create(factory, contextType), contextType.getTypeName());
+            }
         }
     }
 
     private static <C> void create(Factory factory, Class<C> contextType) {
         switch (factory) {
-            case INSTANCE_FIELD -> StableFieldAccessors.ofField(
+            case INSTANCE_FIELD -> LazyInitializers.ofField(
                     Fields.class, String.class, "value", contextType,
                     (_, _) -> unexpectedComputation());
-            case STATIC_FIELD -> StableFieldAccessors.ofStaticField(
+            case STATIC_FIELD -> LazyInitializers.ofStaticField(
                     Fields.class, String.class, "staticValue", contextType,
                     (_, _) -> unexpectedComputation());
-            case INSTANCE_ARRAY -> StableFieldAccessors.ofArrayField(
+            case INSTANCE_ARRAY -> LazyInitializers.ofArrayField(
                     Fields.class, String.class, "array", contextType,
                     (_, _, _) -> unexpectedComputation());
-            case STATIC_ARRAY -> StableFieldAccessors.ofStaticArrayField(
+            case STATIC_ARRAY -> LazyInitializers.ofStaticArrayField(
                     Fields.class, String.class, "staticArray", contextType,
                     (_, _, _) -> unexpectedComputation());
         }

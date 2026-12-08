@@ -32,8 +32,10 @@ import java.lang.classfile.constantpool.ConstantPoolException;
 import java.lang.classfile.constantpool.LoadableConstantEntry;
 import java.lang.classfile.constantpool.PoolEntry;
 import java.lang.classfile.constantpool.Utf8Entry;
+import java.lang.invoke.ReflectiveAccessOnly;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.LazyInitializers;
 import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
@@ -59,7 +61,8 @@ public final class ClassReaderImpl
 
     final ClassFileImpl context;
     final int interfacesPos;
-    final PoolEntry[] cp;
+    @ReflectiveAccessOnly(arrayElements = true)
+    private final PoolEntry[] cp;
 
     private ClassModel containedClass;
     private List<BootstrapMethodEntryImpl> bsmEntries;
@@ -376,47 +379,57 @@ public final class ClassReaderImpl
         if (index <= 0 || index >= constantPoolCount) {
             throw new ConstantPoolException("Bad CP index: " + index);
         }
-        PoolEntry info = cp[index];
-        if (info == null) {
-            int offset = cpOffset[index];
-            if (offset == 0) {
-                throw new ConstantPoolException("Unusable CP index: " + index);
-            }
-            int tag = readU1(offset);
-            if (!checkTag(tag, cls)) {
-                throw new ConstantPoolException(
-                        "Bad tag (" + tag + ") at index (" + index + ") position (" + offset + "), expected " + cls.getSimpleName());
-            }
-            final int q = offset + 1;
-            info = switch (tag) {
-                case TAG_UTF8 -> new AbstractPoolEntry.Utf8EntryImpl(this, index, buffer, q + 2, readU2(q));
-                case TAG_INTEGER -> new AbstractPoolEntry.IntegerEntryImpl(this, index, readInt(q));
-                case TAG_FLOAT -> new AbstractPoolEntry.FloatEntryImpl(this, index, readFloat(q));
-                case TAG_LONG -> new AbstractPoolEntry.LongEntryImpl(this, index, readLong(q));
-                case TAG_DOUBLE -> new AbstractPoolEntry.DoubleEntryImpl(this, index, readDouble(q));
-                case TAG_CLASS -> new AbstractPoolEntry.ClassEntryImpl(this, index, readEntry(q, AbstractPoolEntry.Utf8EntryImpl.class));
-                case TAG_STRING -> new AbstractPoolEntry.StringEntryImpl(this, index, readEntry(q, AbstractPoolEntry.Utf8EntryImpl.class));
-                case TAG_FIELDREF -> new AbstractPoolEntry.FieldRefEntryImpl(this, index, readEntry(q, AbstractPoolEntry.ClassEntryImpl.class),
-                        readEntry(q + 2, AbstractPoolEntry.NameAndTypeEntryImpl.class));
-                case TAG_METHODREF -> new AbstractPoolEntry.MethodRefEntryImpl(this, index, readEntry(q, AbstractPoolEntry.ClassEntryImpl.class),
-                        readEntry(q + 2, AbstractPoolEntry.NameAndTypeEntryImpl.class));
-                case TAG_INTERFACE_METHODREF -> new AbstractPoolEntry.InterfaceMethodRefEntryImpl(this, index, readEntry(q, AbstractPoolEntry.ClassEntryImpl.class),
-                        readEntry(q + 2, AbstractPoolEntry.NameAndTypeEntryImpl.class));
-                case TAG_NAME_AND_TYPE -> new AbstractPoolEntry.NameAndTypeEntryImpl(this, index, readEntry(q, AbstractPoolEntry.Utf8EntryImpl.class),
-                        readEntry(q + 2, AbstractPoolEntry.Utf8EntryImpl.class));
-                case TAG_METHOD_HANDLE -> new AbstractPoolEntry.MethodHandleEntryImpl(this, index, readU1(q),
-                                                                                     readEntry(q + 1, AbstractPoolEntry.AbstractMemberRefEntry.class));
-                case TAG_METHOD_TYPE -> new AbstractPoolEntry.MethodTypeEntryImpl(this, index, readEntry(q, AbstractPoolEntry.Utf8EntryImpl.class));
-                case TAG_DYNAMIC -> new AbstractPoolEntry.ConstantDynamicEntryImpl(this, index, readU2(q), readEntry(q + 2, AbstractPoolEntry.NameAndTypeEntryImpl.class));
-                case TAG_INVOKE_DYNAMIC -> new AbstractPoolEntry.InvokeDynamicEntryImpl(this, index, readU2(q), readEntry(q + 2, AbstractPoolEntry.NameAndTypeEntryImpl.class));
-                case TAG_MODULE -> new AbstractPoolEntry.ModuleEntryImpl(this, index, readEntry(q, AbstractPoolEntry.Utf8EntryImpl.class));
-                case TAG_PACKAGE -> new AbstractPoolEntry.PackageEntryImpl(this, index, readEntry(q, AbstractPoolEntry.Utf8EntryImpl.class));
-                default -> throw new ConstantPoolException(
-                        "Bad tag (" + tag + ") at index (" + index + ") position (" + offset + ")");
-            };
-            cp[index] = info;
+        return checkType(EntryCache.ENTRIES.getOrCompute(this, index, cls), index, cls);
+    }
+
+    // Used by SplitConstantPool when indexing only the entries already inflated.
+    PoolEntry cachedEntry(int index) {
+        return EntryCache.ENTRIES.get(this, index).orElse(null);
+    }
+
+    private static final class EntryCache {
+        static final LazyInitializers.OfArray<ClassReaderImpl, Class<?>, PoolEntry> ENTRIES =
+                LazyInitializers.ofArrayField(ClassReaderImpl.class, PoolEntry.class, "cp",
+                        Class.class, ClassReaderImpl::inflateEntry);
+    }
+
+    private PoolEntry inflateEntry(int index, Class<?> cls) {
+        int offset = cpOffset[index];
+        if (offset == 0) {
+            throw new ConstantPoolException("Unusable CP index: " + index);
         }
-        return checkType(info, index, cls);
+        int tag = readU1(offset);
+        if (!checkTag(tag, cls)) {
+            throw new ConstantPoolException(
+                    "Bad tag (" + tag + ") at index (" + index + ") position (" + offset + "), expected " + cls.getSimpleName());
+        }
+        final int q = offset + 1;
+        return switch (tag) {
+            case TAG_UTF8 -> new AbstractPoolEntry.Utf8EntryImpl(this, index, buffer, q + 2, readU2(q));
+            case TAG_INTEGER -> new AbstractPoolEntry.IntegerEntryImpl(this, index, readInt(q));
+            case TAG_FLOAT -> new AbstractPoolEntry.FloatEntryImpl(this, index, readFloat(q));
+            case TAG_LONG -> new AbstractPoolEntry.LongEntryImpl(this, index, readLong(q));
+            case TAG_DOUBLE -> new AbstractPoolEntry.DoubleEntryImpl(this, index, readDouble(q));
+            case TAG_CLASS -> new AbstractPoolEntry.ClassEntryImpl(this, index, readEntry(q, AbstractPoolEntry.Utf8EntryImpl.class));
+            case TAG_STRING -> new AbstractPoolEntry.StringEntryImpl(this, index, readEntry(q, AbstractPoolEntry.Utf8EntryImpl.class));
+            case TAG_FIELDREF -> new AbstractPoolEntry.FieldRefEntryImpl(this, index, readEntry(q, AbstractPoolEntry.ClassEntryImpl.class),
+                    readEntry(q + 2, AbstractPoolEntry.NameAndTypeEntryImpl.class));
+            case TAG_METHODREF -> new AbstractPoolEntry.MethodRefEntryImpl(this, index, readEntry(q, AbstractPoolEntry.ClassEntryImpl.class),
+                    readEntry(q + 2, AbstractPoolEntry.NameAndTypeEntryImpl.class));
+            case TAG_INTERFACE_METHODREF -> new AbstractPoolEntry.InterfaceMethodRefEntryImpl(this, index, readEntry(q, AbstractPoolEntry.ClassEntryImpl.class),
+                    readEntry(q + 2, AbstractPoolEntry.NameAndTypeEntryImpl.class));
+            case TAG_NAME_AND_TYPE -> new AbstractPoolEntry.NameAndTypeEntryImpl(this, index, readEntry(q, AbstractPoolEntry.Utf8EntryImpl.class),
+                    readEntry(q + 2, AbstractPoolEntry.Utf8EntryImpl.class));
+            case TAG_METHOD_HANDLE -> new AbstractPoolEntry.MethodHandleEntryImpl(this, index, readU1(q),
+                                                                                 readEntry(q + 1, AbstractPoolEntry.AbstractMemberRefEntry.class));
+            case TAG_METHOD_TYPE -> new AbstractPoolEntry.MethodTypeEntryImpl(this, index, readEntry(q, AbstractPoolEntry.Utf8EntryImpl.class));
+            case TAG_DYNAMIC -> new AbstractPoolEntry.ConstantDynamicEntryImpl(this, index, readU2(q), readEntry(q + 2, AbstractPoolEntry.NameAndTypeEntryImpl.class));
+            case TAG_INVOKE_DYNAMIC -> new AbstractPoolEntry.InvokeDynamicEntryImpl(this, index, readU2(q), readEntry(q + 2, AbstractPoolEntry.NameAndTypeEntryImpl.class));
+            case TAG_MODULE -> new AbstractPoolEntry.ModuleEntryImpl(this, index, readEntry(q, AbstractPoolEntry.Utf8EntryImpl.class));
+            case TAG_PACKAGE -> new AbstractPoolEntry.PackageEntryImpl(this, index, readEntry(q, AbstractPoolEntry.Utf8EntryImpl.class));
+            default -> throw new ConstantPoolException(
+                    "Bad tag (" + tag + ") at index (" + index + ") position (" + offset + ")");
+        };
     }
 
     public int skipAttributeHolder(int offset) {

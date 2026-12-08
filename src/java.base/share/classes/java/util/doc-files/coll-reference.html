@@ -256,81 +256,57 @@ The following factories associate inputs with independently cached
 results:
 <ul>
 <li><a href=
-"../Lazy.html#ofList(java.util.Lazy.Mode,int,java.util.function.IntFunction)"><strong>
+"../Lazy.html#ofList(java.util.Lazy.Policy,int,java.util.function.IntFunction)"><strong>
 Lazy.ofList</strong></a> - Computes an element for each list index.</li>
 <li><a href=
-"../Lazy.html#ofMap(java.util.Lazy.Mode,java.util.Set,java.util.function.Function)"><strong>
+"../Lazy.html#ofMap(java.util.Lazy.Policy,java.util.Set,java.util.function.Function)"><strong>
 Lazy.ofMap</strong></a> - Computes a value for each key.</li>
 <li><a href=
-"../Lazy.html#ofSet(java.util.Lazy.Mode,java.util.Set,java.util.function.Predicate)"><strong>
+"../Lazy.html#ofSet(java.util.Lazy.Policy,java.util.Set,java.util.function.Predicate)"><strong>
 Lazy.ofSet</strong></a> - Computes membership status for each element
 candidate.</li>
 </ul>
 The returned collections share the following characteristics:
 <ul>
 <li id="lazy-collections-unmodifiable"><strong>Unmodifiability and
-identity</strong> - All mutator methods throw
+identity</strong> - When called by a thread permitted to access the collection,
+all mutator methods throw
 <a href="../../lang/UnsupportedOperationException.html"><code>
 UnsupportedOperationException</code></a>, including operations that would
-have no effect. These collections are
-<a href="../../lang/doc-files/ValueBased.html">value-based</a>.
-Equal instances should be treated as interchangeable and should not be
-used for synchronization. Callers should make no assumptions about
-their identity. The iteration order of set elements and map entries
-is unspecified.</li>
+have no effect. Non-confined lazy collections are
+<a href="../../lang/doc-files/ValueBased.html">value-based</a>, and callers
+should treat equal instances of such collections as interchangeable.
+Under every policy, callers should avoid relying on a lazy collection's
+identity or using it for synchronization. The iteration order of set elements
+and map entries is unspecified.</li>
 <li id="lazy-collections-computation"><strong>Computation and thread
-safety</strong> - Each result is computed on demand, on a thread
-accessing that result. The <a href="../Lazy.html#modes">computation
-mode</a> determines whether computations for the same input are
-serialized with failures recorded (<a href="../Lazy.Mode.html#ONCE"><code>
-ONCE</code></a>), serialized with failures left uncached
-(<a href="../Lazy.Mode.html#SERIALIZED"><code>SERIALIZED</code></a>), or
-may race with failures left uncached
-(<a href="../Lazy.Mode.html#PUBLISH"><code>PUBLISH</code></a>).
-Each collection factory has a convenience overload that uses
-<code>ONCE</code> when no mode is specified.
-Computations for different inputs may proceed concurrently in every
-mode, so the computing function must support concurrent invocation
-when the collection is accessed concurrently. The installed result
-for each input remains cached for the lifetime of the collection.
-<p>
-Each installed result is published with the <a href=
-"../StableFieldAccessors.html#memory-effects">memory effects
-described by StableFieldAccessors</a>. These guarantees apply separately to
-each input; they do not impose a total order on accesses to the
-collection or provide additional visibility guarantees for actions
-performed after publication.
-<p>
-The <a href="../Lazy.html#thread-safety">thread-safety and interruption
-rules</a> apply in every mode. In <code>ONCE</code> and
-<code>SERIALIZED</code> modes, an indefinitely blocked computation may
-indefinitely block other accesses to the same input. In
-<code>PUBLISH</code> mode, other accesses may compute their own
-candidates; a computation already in progress is not cancelled when
-another invocation publishes a result.
-<p>
-Computing functions can depend on other lazily computed results, subject
-to the <a href="../Lazy.html#dependencies">dependency and recursion
-rules</a>.</li>
+safety</strong> - Under every <a href="../Lazy.html#policies">policy</a>,
+the collection computes and caches results on demand, independently for each
+list index, map key, or set membership candidate. Each installed value or
+recorded failure remains cached for the lifetime of the collection. The collection
+and any view that accesses the same result share that outcome. With
+<a href="../Lazy.Policy.Concurrency.html#CONFINED"><code>Concurrency.CONFINED</code></a>,
+the thread that calls the factory owns the collection and all its views.
+Access from any other thread throws
+<a href="../../lang/WrongThreadException.html"><code>WrongThreadException</code></a>,
+even when reading a cached result or querying the size. The same rule applies to
+access through iterators, spliterators, and map entries backed by the collection.
+See <a href="../Lazy.html#thread-safety">Thread safety and memory effects</a>
+for coordination, publication, and interruption, and the rules for
+<a href="../Lazy.html#recursion">recursive access</a> and
+<a href="../Lazy.html#dependencies">dependencies</a>.</li>
 <li id="lazy-collections-failures"><strong>Failures</strong> - The
-<a href="../Lazy.html#failures">failure policy</a> is applied separately
-to each input. <code>ONCE</code> records failures and reports them through
-<a href="../NoSuchElementException.html"><code>NoSuchElementException</code></a>.
-<code>SERIALIZED</code> and <code>PUBLISH</code> propagate failures unchanged
-and permit further attempts if no result has been installed. In
-<code>SERIALIZED</code> mode, a waiting access may start another attempt
-after the preceding attempt fails.</li>
+<a href="../Lazy.html#failures">failure policy</a> applies separately to
+each list index, map key, or set membership candidate.</li>
 <li id="lazy-collections-object-methods"><strong>Object methods</strong> -
 The returned collections' <a href=
 "../../lang/Object.html#equals(java.lang.Object)"><code>equals</code></a>,
 <a href="../../lang/Object.html#hashCode()"><code>hashCode</code></a>,
 and <a href="../../lang/Object.html#toString()"><code>toString</code></a>
-methods may trigger computation of one or more results. If such a method
-requires a result whose computation fails, the failure is reported
-according to the selected mode.</li>
+methods may trigger computation of one or more results.</li>
 <li id="lazy-collections-retention"><strong>Retention and
 serialization</strong> - The <a href="../Lazy.html#computing-function-retention">
-computing-function retention requirements of Lazy</a> apply in every mode.
+computing-function retention requirements of Lazy</a> apply under every policy.
 A collection's unmodifiability does not make its elements, keys, or values
 immutable or make subsequent mutations thread-safe.
 <p>
@@ -340,7 +316,7 @@ are serializable.</li>
 <li id="lazy-collections-performance"><strong>Performance</strong> -
 Cached results may be eligible for optimizations such as constant
 folding, as described in <a href=
-"../StableFieldAccessors.html#performance">StableFieldAccessors</a>.</li>
+"../LazyInitializers.html#performance">LazyInitializers</a>.</li>
 </ul>
 </li>
 <li><strong>Legacy implementations</strong> - Older collection

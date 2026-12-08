@@ -95,7 +95,7 @@ package java.util;
  * </ul>
  *
  * <p>For unmodifiable sets with lazily computed membership, see
- * {@link Lazy#ofSet(Lazy.Mode, Set, java.util.function.Predicate) Lazy.ofSet}.
+ * {@link Lazy#ofSet(Lazy.Policy, Set, java.util.function.Predicate) Lazy.ofSet}.
  *
  * <p>This interface is a member of the
  * <a href="{@docRoot}/java.base/java/util/package-summary.html#CollectionsFramework">

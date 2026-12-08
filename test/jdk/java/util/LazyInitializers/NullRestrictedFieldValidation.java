@@ -32,7 +32,7 @@
  */
 
 import java.lang.invoke.ReflectiveAccessOnly;
-import java.util.StableFieldAccessors;
+import java.util.LazyInitializers;
 
 import jdk.internal.value.ValueClass;
 import jdk.internal.vm.annotation.NullRestricted;
@@ -40,7 +40,9 @@ import jdk.internal.vm.annotation.NullRestricted;
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 public class NullRestrictedFieldValidation {
     private static value class Value { }
@@ -65,7 +67,10 @@ public class NullRestrictedFieldValidation {
 
     @Test
     void nullRestrictedInstanceFieldsAreRejected() throws ReflectiveOperationException {
-        checkInstance("instanceRestricted", true);
+        assertTrue(ValueClass.isNullRestrictedField(Fields.class.getDeclaredField("instanceRestricted")));
+        assertThrows(IllegalArgumentException.class, () ->
+                LazyInitializers.ofField(Fields.class, Value.class, "instanceRestricted", Void.class,
+                        (_, _) -> unexpectedComputation()));
     }
 
     @Test
@@ -74,8 +79,15 @@ public class NullRestrictedFieldValidation {
     }
 
     @Test
-    void nullableInstanceFieldsReachPrototypeStub() throws ReflectiveOperationException {
-        checkInstance("instanceNullable", false);
+    void nullableInstanceField() throws ReflectiveOperationException {
+        var field = Fields.class.getDeclaredField("instanceNullable");
+        assertFalse(ValueClass.isNullRestrictedField(field));
+        var initializer = LazyInitializers.ofField(Fields.class, Value.class, field.getName(),
+                Void.class, (_, _) -> new Value());
+        var receiver = new Fields();
+        assertTrue(initializer.get(receiver).isEmpty());
+        assertEquals(new Value(), initializer.getOrCompute(receiver, null));
+        assertEquals(new Value(), initializer.get(receiver).orElseThrow());
     }
 
     @Test
@@ -83,19 +95,11 @@ public class NullRestrictedFieldValidation {
         checkStatic("staticNullable", false);
     }
 
-    private static void checkInstance(String name, boolean nullRestricted)
-            throws ReflectiveOperationException {
-        Class<? extends RuntimeException> expected = expectedException(name, nullRestricted);
-        assertThrows(expected, () ->
-                StableFieldAccessors.ofField(Fields.class, Value.class, name, Void.class,
-                        (_, _) -> unexpectedComputation()));
-    }
-
     private static void checkStatic(String name, boolean nullRestricted)
             throws ReflectiveOperationException {
         Class<? extends RuntimeException> expected = expectedException(name, nullRestricted);
         assertThrows(expected, () ->
-                StableFieldAccessors.ofStaticField(Fields.class, Value.class, name, Void.class,
+                LazyInitializers.ofStaticField(Fields.class, Value.class, name, Void.class,
                         (_, _) -> unexpectedComputation()));
     }
 

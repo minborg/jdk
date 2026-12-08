@@ -32,7 +32,6 @@ import org.junit.jupiter.api.Test;
 import java.util.Lazy;
 import java.util.Map;
 import java.util.Set;
-import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Function;
 import java.util.function.Supplier;
 import java.util.stream.Collectors;
@@ -93,7 +92,7 @@ final class DemoContainerInjectionTest {
         }
 
         static Container of(Set<Class<?>> components, Function<Class<?>, ?> mapper) {
-            return new ComputedContainer(Lazy.ofMap(Lazy.Mode.ONCE, components, mapper));
+            return new ComputedContainer(Lazy.ofMap(Lazy.Policy.atMostOnce(), components, mapper));
         }
 
     }
@@ -107,7 +106,7 @@ final class DemoContainerInjectionTest {
         }
 
         static Container of(Map<Class<?>, Supplier<?>> components) {
-            var map = Lazy.ofMap(Lazy.Mode.ONCE, components.keySet(), t -> components.get(t).get());
+            var map = Lazy.ofMap(Lazy.Policy.atMostOnce(), components.keySet(), t -> components.get(t).get());
             return new ProviderContainer(map);
         }
 

@@ -25,6 +25,10 @@
 
 package jdk.incubator.json.impl;
 
+import java.lang.invoke.ReflectiveAccessOnly;
+import java.util.LazyInitializers;
+import java.util.LazyInitializers.OfScalar;
+
 import jdk.incubator.json.JsonString;
 
 /**
@@ -36,15 +40,22 @@ import jdk.incubator.json.JsonString;
  * factory-created instance, it is a private character array containing the generated
  * JSON string.
  *
- * <p>{@code jsonStr} lazily instantiates the quoted and escaped JSON
+ * <p>{@code jsonStr} caches the quoted and escaped JSON
  * representation returned by {@code toString()}. It preserves the original
- * representation for a parsed value. {@code value} lazily instantiates the
+ * representation for a parsed value. {@code value} caches the
  * unquoted and unescaped Java string returned by {@code asString()}.
  *
  * <p>{@code hasEscape} indicates whether the represented JSON string contains
  * a JSON escape sequence.
  */
 public final class JsonStringImpl implements JsonString, JsonValueSupport {
+
+    private static final OfScalar<JsonStringImpl, Void, String> JSON_STRING =
+            LazyInitializers.ofField(JsonStringImpl.class, String.class, "jsonStr", Void.class,
+                    JsonStringImpl::initJsonStr);
+    private static final OfScalar<JsonStringImpl, Void, String> VALUE =
+            LazyInitializers.ofField(JsonStringImpl.class, String.class, "value", Void.class,
+                    JsonStringImpl::unescape);
 
     private final char[] doc;
     private final int startOffset;
@@ -56,15 +67,12 @@ public final class JsonStringImpl implements JsonString, JsonValueSupport {
     // It always conforms to JSON syntax. If created by parsing a JSON text,
     // it matches the original text exactly. If created via the factory method,
     // non-conformant characters are properly escaped.
-    private final LazyConstant<String> jsonStr = LazyConstant.of(this::initJsonStr);
+    @ReflectiveAccessOnly
+    private String jsonStr;
 
     // The String instance returned by `asString()`. Escaped characters are unescaped.
-    private final LazyConstant<String> value = LazyConstant.of(this::unescape);
-
-    // LazyConstants initializers
-    private String initJsonStr() {
-        return new String(doc, startOffset, endOffset - startOffset);
-    }
+    @ReflectiveAccessOnly
+    private String value;
 
     public JsonStringImpl(char[] doc, boolean factory, int start, int end, boolean escape) {
         this.doc = doc;
@@ -76,7 +84,7 @@ public final class JsonStringImpl implements JsonString, JsonValueSupport {
 
     @Override
     public String asString() {
-        return value.get();
+        return VALUE.getOrCompute(this, null);
     }
 
     @Override
@@ -91,7 +99,11 @@ public final class JsonStringImpl implements JsonString, JsonValueSupport {
 
     @Override
     public String toString() {
-        return jsonStr.get();
+        return JSON_STRING.getOrCompute(this, null);
+    }
+
+    private String initJsonStr(Void unused) {
+        return new String(doc, startOffset, endOffset - startOffset);
     }
 
     /*
@@ -99,7 +111,7 @@ public final class JsonStringImpl implements JsonString, JsonValueSupport {
      * This method fully unescapes 2 char sequences as well as U escape sequences.
      * As a result of un-escaping, the resultant String may not be JSON conformant.
      */
-    private String unescape() {
+    private String unescape(Void unused) {
         // If no escapes exist, produce from doc directly without un-escaping
         if (!hasEscape) {
             var ret = toString(); // Also loads JSON String value

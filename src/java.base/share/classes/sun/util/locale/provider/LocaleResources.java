@@ -40,6 +40,7 @@
 
 package sun.util.locale.provider;
 
+import java.lang.invoke.ReflectiveAccessOnly;
 import java.lang.ref.ReferenceQueue;
 import java.lang.ref.SoftReference;
 import java.text.ListFormat;
@@ -51,6 +52,7 @@ import java.util.Arrays;
 import java.util.Calendar;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LazyInitializers;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
@@ -136,8 +138,20 @@ public class LocaleResources {
         LazyConstant.of(LocaleResources::initSkeletons);
 
     // Skeletons for "j" and "C" input skeleton symbols for this locale
-    private final LazyConstant<String> jPattern = LazyConstant.of(() -> resolveInputSkeleton("preferred"));
-    private final LazyConstant<String> CPattern = LazyConstant.of(this::initCPattern);
+    @ReflectiveAccessOnly
+    private String jPattern;
+    @ReflectiveAccessOnly
+    private String CPattern;
+
+    // Defer field lookup until a localized template needs substitution.
+    private static final class SkeletonInitializers {
+        static final LazyInitializers.OfScalar<LocaleResources, Void, String> PREFERRED =
+                LazyInitializers.ofField(LocaleResources.class, String.class, "jPattern", Void.class,
+                        (resources, _) -> resources.resolveInputSkeleton("preferred"));
+        static final LazyInitializers.OfScalar<LocaleResources, Void, String> ALLOWED =
+                LazyInitializers.ofField(LocaleResources.class, String.class, "CPattern", Void.class,
+                        LocaleResources::initCPattern);
+    }
 
     LocaleResources(ResourceBundleBasedAdapter adapter, Locale locale) {
         this.locale = locale;
@@ -696,7 +710,7 @@ public class LocaleResources {
         return inputSkeletons;
     }
 
-    private String initCPattern() {
+    private String initCPattern(Void unused) {
         // C patterns for this locale
         var cp = resolveInputSkeleton("allowed");
         // hack: "allowed" contains reversed order for hour/period, e.g, "hB" which should be "Bh" as a skeleton
@@ -740,8 +754,10 @@ public class LocaleResources {
      */
     private String substituteInputSkeletons(String requestedTemplate) {
         var cCount = requestedTemplate.chars().filter(c -> c == 'C').count();
-        return requestedTemplate.replaceAll("j", jPattern.get())
-                .replaceFirst("C+", CPattern.get().replaceAll("([hkHK])", "$1".repeat((int)cCount)));
+        var preferred = SkeletonInitializers.PREFERRED.getOrCompute(this, null);
+        var allowed = SkeletonInitializers.ALLOWED.getOrCompute(this, null);
+        return requestedTemplate.replaceAll("j", preferred)
+                .replaceFirst("C+", allowed.replaceAll("([hkHK])", "$1".repeat((int)cCount)));
     }
 
     /**

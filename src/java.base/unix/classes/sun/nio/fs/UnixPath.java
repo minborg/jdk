@@ -178,47 +178,54 @@ class UnixPath implements Path {
         return (UnixPath)obj;
     }
 
-    // create offset list if not already created
-    private void initOffsets() {
-        if (offsets == null) {
-            int count, index;
-
-            // count names
-            count = 0;
-            index = 0;
-            if (isEmpty()) {
-                // empty path has one name
-                count = 1;
-            } else {
-                while (index < path.length) {
-                    byte c = path[index++];
-                    if (c != '/') {
-                        count++;
-                        while (index < path.length && path[index] != '/')
-                            index++;
-                    }
+    private int[] offsets() {
+        int[] value = offsets;
+        if (value == null) {
+            int[] candidate = computeOffsets();
+            synchronized (this) {
+                value = offsets;
+                if (value == null) {
+                    offsets = candidate;
+                    value = candidate;
                 }
             }
+        }
+        return value;
+    }
 
-            // populate offsets
-            int[] result = new int[count];
-            count = 0;
-            index = 0;
+    private int[] computeOffsets() {
+        // count names
+        int count = 0;
+        int index = 0;
+        if (isEmpty()) {
+            // empty path has one name
+            count = 1;
+        } else {
             while (index < path.length) {
-                byte c = path[index];
-                if (c == '/') {
-                    index++;
-                } else {
-                    result[count++] = index++;
+                byte c = path[index++];
+                if (c != '/') {
+                    count++;
                     while (index < path.length && path[index] != '/')
                         index++;
                 }
             }
-            synchronized (this) {
-                if (offsets == null)
-                    offsets = result;
+        }
+
+        // populate offsets
+        int[] result = new int[count];
+        count = 0;
+        index = 0;
+        while (index < path.length) {
+            byte c = path[index];
+            if (c == '/') {
+                index++;
+            } else {
+                result[count++] = index++;
+                while (index < path.length && path[index] != '/')
+                    index++;
             }
         }
+        return result;
     }
 
     // returns {@code true} if this path is an empty path
@@ -262,7 +269,7 @@ class UnixPath implements Path {
 
     @Override
     public UnixPath getFileName() {
-        initOffsets();
+        int[] offsets = offsets();
 
         int count = offsets.length;
 
@@ -283,7 +290,7 @@ class UnixPath implements Path {
 
     @Override
     public UnixPath getParent() {
-        initOffsets();
+        int[] offsets = offsets();
 
         int count = offsets.length;
         if (count == 0) {
@@ -302,13 +309,12 @@ class UnixPath implements Path {
 
     @Override
     public int getNameCount() {
-        initOffsets();
-        return offsets.length;
+        return offsets().length;
     }
 
     @Override
     public UnixPath getName(int index) {
-        initOffsets();
+        int[] offsets = offsets();
         if (index < 0)
             throw new IllegalArgumentException();
         if (index >= offsets.length)
@@ -330,7 +336,7 @@ class UnixPath implements Path {
 
     @Override
     public UnixPath subpath(int beginIndex, int endIndex) {
-        initOffsets();
+        int[] offsets = offsets();
 
         if (beginIndex < 0)
             throw new IllegalArgumentException();
@@ -564,7 +570,8 @@ class UnixPath implements Path {
 
     @Override
     public UnixPath normalize() {
-        final int count = getNameCount();
+        final int[] offsets = offsets();
+        final int count = offsets.length;
         if (count == 0 || isEmpty()) {
             return this;
         }
@@ -674,8 +681,10 @@ class UnixPath implements Path {
         if (that.path.length > path.length)
             return false;
 
-        int thisOffsetCount = getNameCount();
-        int thatOffsetCount = that.getNameCount();
+        int[] thisOffsets = offsets();
+        int[] thatOffsets = that.offsets();
+        int thisOffsetCount = thisOffsets.length;
+        int thatOffsetCount = thatOffsets.length;
 
         // other path has no name elements
         if (thatOffsetCount == 0 && this.isAbsolute()) {
@@ -694,8 +703,8 @@ class UnixPath implements Path {
 
         // check offsets of elements match
         for (int i=0; i<thatOffsetCount; i++) {
-            Integer o1 = offsets[i];
-            Integer o2 = that.offsets[i];
+            Integer o1 = thisOffsets[i];
+            Integer o2 = thatOffsets[i];
             if (!o1.equals(o2))
                 return false;
         }
@@ -736,8 +745,10 @@ class UnixPath implements Path {
         if (that.isAbsolute() && !this.isAbsolute())
             return false;
 
-        int thisOffsetCount = getNameCount();
-        int thatOffsetCount = that.getNameCount();
+        int[] thisOffsets = offsets();
+        int[] thatOffsets = that.offsets();
+        int thisOffsetCount = thisOffsets.length;
+        int thatOffsetCount = thatOffsets.length;
 
         // given path has more elements that this path
         if (thatOffsetCount > thisOffsetCount) {
@@ -760,8 +771,8 @@ class UnixPath implements Path {
         }
 
         // compare bytes
-        int thisPos = offsets[thisOffsetCount - thatOffsetCount];
-        int thatPos = that.offsets[0];
+        int thisPos = thisOffsets[thisOffsetCount - thatOffsetCount];
+        int thatPos = thatOffsets[0];
         return Arrays.equals(this.path, thisPos, thisLen, that.path, thatPos, thatLen);
     }
 

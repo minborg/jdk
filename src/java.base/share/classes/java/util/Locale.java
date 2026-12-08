@@ -45,6 +45,7 @@ import java.io.ObjectInputStream;
 import java.io.ObjectOutputStream;
 import java.io.ObjectStreamField;
 import java.io.Serializable;
+import java.lang.invoke.ReflectiveAccessOnly;
 import java.text.NumberFormat;
 import java.text.MessageFormat;
 import java.text.ParsePosition;
@@ -55,6 +56,7 @@ import java.util.stream.Stream;
 
 import jdk.internal.util.ReferencedKeyMap;
 import jdk.internal.util.StaticProperty;
+import jdk.internal.vm.annotation.ForceInline;
 import jdk.internal.vm.annotation.Stable;
 
 import sun.util.locale.BaseLocale;
@@ -1631,11 +1633,12 @@ public final class Locale implements Cloneable, Serializable {
      * @see #forLanguageTag(String)
      * @since 1.7
      */
+    @ForceInline
     public String toLanguageTag() {
-        return languageTag.get();
+        return LanguageTagCache.INITIALIZER.getOrCompute(this, null);
     }
 
-    private String computeLanguageTag() {
+    private String computeLanguageTag(Void unused) {
         LanguageTag tag = LanguageTag.parseLocale(baseLocale, localeExtensions);
         StringBuilder bldr = new StringBuilder();
 
@@ -2256,14 +2259,9 @@ public final class Locale implements Cloneable, Serializable {
      * Overrides Cloneable.
      */
     @Override
-    public Object clone()
-    {
-        try {
-            Locale that = (Locale)super.clone();
-            return that;
-        } catch (CloneNotSupportedException e) {
-            throw new InternalError(e);
-        }
+    public Object clone() {
+        // Copy the locale's state and let the clone populate its own caches.
+        return new Locale(baseLocale, localeExtensions);
     }
 
     /**
@@ -2323,13 +2321,15 @@ public final class Locale implements Cloneable, Serializable {
     private static volatile Locale defaultDisplayLocale;
     private static volatile Locale defaultFormatLocale;
 
-    private final transient LazyConstant<String> languageTag =
-            LazyConstant.of(new Supplier<>() {
-                @Override
-                public String get() {
-                    return computeLanguageTag();
-                }
-            });
+    @ReflectiveAccessOnly
+    private transient String languageTag;
+
+    // Defer initializer lookup until a language tag is requested.
+    private static final class LanguageTagCache {
+        static final LazyInitializers.OfScalar<Locale, Void, String> INITIALIZER =
+                LazyInitializers.ofField(Locale.class, String.class, "languageTag", Void.class,
+                        Locale::computeLanguageTag);
+    }
 
     /**
      * Return an array of the display names of the variant.

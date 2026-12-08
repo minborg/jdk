@@ -73,6 +73,7 @@ import java.io.IOException;
 import java.io.InvalidObjectException;
 import java.io.ObjectInputStream;
 import java.io.Serializable;
+import java.lang.invoke.ReflectiveAccessOnly;
 import java.time.temporal.ChronoField;
 import java.time.temporal.Temporal;
 import java.time.temporal.TemporalAccessor;
@@ -83,13 +84,14 @@ import java.time.temporal.TemporalQuery;
 import java.time.temporal.UnsupportedTemporalTypeException;
 import java.time.temporal.ValueRange;
 import java.time.zone.ZoneRules;
+import java.util.LazyInitializers;
 import java.util.Objects;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentMap;
 import java.util.concurrent.atomic.AtomicReferenceArray;
-import java.util.function.Supplier;
 
 import jdk.internal.util.DecimalDigits;
+import jdk.internal.vm.annotation.ForceInline;
 
 /**
  * A time-zone offset from Greenwich/UTC, such as {@code +02:00}.
@@ -178,13 +180,15 @@ public final class ZoneOffset
     /**
      * The zone rules for an offset will always return this offset. Cache it for efficiency.
      */
-    private final transient LazyConstant<ZoneRules> rules =
-        LazyConstant.of(new Supplier<ZoneRules>() {
-            @Override
-            public ZoneRules get() {
-                return ZoneRules.of(ZoneOffset.this);
-            }
-        });
+    @ReflectiveAccessOnly
+    private transient ZoneRules rules;
+
+    // Defer initializer lookup until rules are first requested.
+    private static final class RulesCache {
+        static final LazyInitializers.OfScalar<ZoneOffset, Void, ZoneRules> INITIALIZER =
+                LazyInitializers.ofField(ZoneOffset.class, ZoneRules.class, "rules", Void.class,
+                        (offset, _) -> ZoneRules.of(offset));
+    }
 
     //-----------------------------------------------------------------------
     /**
@@ -525,8 +529,9 @@ public final class ZoneOffset
      * @return the rules, not null
      */
     @Override
+    @ForceInline
     public ZoneRules getRules() {
-        return rules.get();
+        return RulesCache.INITIALIZER.getOrCompute(this, null);
     }
 
     @Override

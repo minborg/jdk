@@ -27,6 +27,7 @@ package java.util;
 
 import jdk.internal.lang.LazyConstantImpl;
 import jdk.internal.misc.Unsafe;
+import jdk.internal.util.CustomPolicy;
 import jdk.internal.util.ImmutableBitSetPredicate;
 import jdk.internal.vm.annotation.AOTSafeClassInitializer;
 import jdk.internal.vm.annotation.ForceInline;
@@ -57,30 +58,21 @@ final class LazyCollections {
 
     @jdk.internal.vm.annotation.TrustFinalFields
     @jdk.internal.ValueBased
-    static final class LazyList<E>
-            extends ImmutableCollections.AbstractImmutableList<E> {
+    static final class LazyList<E> extends AbstractLazyList<E> {
 
         @Stable
         private final E[] elements;
-        // Keeping track of `size` separately reduces bytecode size compared to
-        // using `elements.length`.
-        private final int size;
         private final FunctionHolder<IntFunction<? extends E>> functionHolder;
         private final Mutexes mutexes;
         private final Throwables throwables;
 
         private LazyList(int size, IntFunction<? extends E> computingFunction) {
             this.elements = newGenericArray(size);
-            this.size = size;
             this.functionHolder = new FunctionHolder<>(computingFunction, size);
             this.mutexes = new Mutexes(size);
             this.throwables = new Throwables(size);
-            super();
+            super(size);
         }
-
-        @Override public boolean  isEmpty() { return size == 0; }
-        @Override public int      size() { return size; }
-        @Override public Object[] toArray() { return copyInto(new Object[size]); }
 
         @ForceInline
         @Override
@@ -92,6 +84,25 @@ final class LazyCollections {
         private E getSlowPath(int i) {
             return orElseComputeSlowPath(elements, i, mutexes, throwables, i, functionHolder);
         }
+
+        @SuppressWarnings("unchecked")
+        @ForceInline
+        private E contentsAcquire(long offset) {
+            return (E) UNSAFE.getReferenceAcquire(elements, offset);
+        }
+    }
+
+    @jdk.internal.vm.annotation.TrustFinalFields
+    abstract static class AbstractLazyList<E> extends ImmutableCollections.AbstractImmutableList<E> {
+        final int size;
+
+        AbstractLazyList(int size) {
+            this.size = size;
+        }
+
+        @Override public boolean  isEmpty() { return size == 0; }
+        @Override public int      size() { return size; }
+        @Override public Object[] toArray() { return copyInto(new Object[size]); }
 
         @Override
         @SuppressWarnings("unchecked")
@@ -138,12 +149,108 @@ final class LazyCollections {
             return (T[]) a;
         }
 
-        @SuppressWarnings("unchecked")
-        @ForceInline
-        private E contentsAcquire(long offset) {
-            return (E) UNSAFE.getReferenceAcquire(elements, offset);
+    }
+
+    @jdk.internal.ValueBased
+    private static final class StickyList<E> extends AbstractLazyList<E> {
+        private record Failure(String exceptionType) { }
+
+        // A thread can be computing several different results before it reenters one.
+        private record Computation(Object[] outcomes, int index, Computation previous) {
+            static final ThreadLocal<Computation> CURRENT = new ThreadLocal<>();
         }
 
+        @Stable
+        private final Object[] outcomes;
+        private final FunctionHolder<IntFunction<? extends E>> functionHolder;
+        private final Mutexes mutexes;
+        private final boolean detectRecursion;
+
+        StickyList(CustomPolicy policy, int size, IntFunction<? extends E> function) {
+            super(size);
+            outcomes = new Object[size];
+            functionHolder = new FunctionHolder<>(function, size);
+            mutexes = policy.concurrency() == Lazy.Policy.Concurrency.SERIALIZED ? new Mutexes(size) : null;
+            detectRecursion = policy.recursion() == Lazy.Policy.Recursion.DETECT;
+        }
+
+        @Override
+        public E get(int index) {
+            long offset = offsetFor(Objects.checkIndex(index, size));
+            Object outcome = UNSAFE.getReferenceAcquire(outcomes, offset);
+            if (outcome != null) {
+                return value(outcome, null);
+            }
+            if (mutexes != null) {
+                Object mutex = mutexes.acquireMutex(offset);
+                if (mutex != null) {
+                    synchronized (mutex) {
+                        return compute(index, offset);
+                    }
+                }
+                // All outcomes have been installed and their mutexes released.
+                return value(UNSAFE.getReferenceAcquire(outcomes, offset), null);
+            }
+            return compute(index, offset);
+        }
+
+        private E compute(int index, long offset) {
+            // Snapshot the function before rechecking the outcome. A null function
+            // means the last installation has completed, including for this index.
+            var function = functionHolder.function();
+            Object installed = UNSAFE.getReferenceAcquire(outcomes, offset);
+            if (installed != null) {
+                return value(installed, null);
+            }
+            if (!detectRecursion) {
+                return computeAndInstall(function, index, offset);
+            }
+            Computation previous = Computation.CURRENT.get();
+            for (var c = previous; c != null; c = c.previous) {
+                if (c.outcomes == outcomes && c.index == index) {
+                    throw new IllegalStateException("Recursive lazy computation");
+                }
+            }
+            Computation.CURRENT.set(new Computation(outcomes, index, previous));
+            try {
+                return computeAndInstall(function, index, offset);
+            } finally {
+                if (previous == null) {
+                    Computation.CURRENT.remove();
+                } else {
+                    Computation.CURRENT.set(previous);
+                }
+            }
+        }
+
+        private E computeAndInstall(IntFunction<? extends E> function, int index, long offset) {
+            Object candidate;
+            Throwable cause = null;
+            try {
+                candidate = Objects.requireNonNull(function.apply(index));
+            } catch (RuntimeException | Error ex) {
+                candidate = new Failure(ex.getClass().getName());
+                cause = ex;
+            }
+            // Another thread, or a nested computation on this thread, may have won.
+            Object installed = UNSAFE.compareAndExchangeReference(outcomes, offset, null, candidate);
+            if (installed != null) {
+                return value(installed, null);
+            }
+            functionHolder.countDown();
+            if (mutexes != null) {
+                mutexes.releaseMutex(offset);
+            }
+            return value(candidate, cause);
+        }
+
+        @SuppressWarnings("unchecked")
+        private E value(Object outcome, Throwable cause) {
+            if (outcome instanceof Failure failure) {
+                throw new NoSuchElementException("Lazy computation failed with " + failure.exceptionType, cause);
+            }
+            return (E) outcome;
+        }
     }
 
     @jdk.internal.vm.annotation.TrustFinalFields
@@ -473,7 +580,7 @@ final class LazyCollections {
 
         public LazySet(Set<? extends E> elementCandidates,
                        Predicate<? super E> computingFunction) {
-            this.map = Lazy.ofMap(Lazy.Mode.ONCE, elementCandidates, computingFunction::test);
+            this.map = Lazy.ofMap(Lazy.Policy.atMostOnce(), elementCandidates, computingFunction::test);
             super();
         }
 
@@ -755,8 +862,8 @@ final class LazyCollections {
 
     /**
      * This class is thread safe. Any thread can create and use an instance of this class at
-     * any time. The `function` field is only accessed if `counter` is positive so the setting
-     * of function to `null` is safe.
+     * any time. Observing a null function after construction also observes the
+     * installations that brought the counter to zero.
      *
      * @param <U> the underlying function type
      */
@@ -767,7 +874,7 @@ final class LazyCollections {
 
         // This field can only transition at most once from being set to a
         // non-null reference to being `null`. Once `null`, it is never read.
-        private U function;
+        private volatile U function;
         // Used reflectively via Unsafe
         private int counter;
 
@@ -806,6 +913,14 @@ final class LazyCollections {
     static <E> List<E> ofLazyList(int size,
                                          IntFunction<? extends E> computingFunction) {
         return new LazyList<>(size, computingFunction);
+    }
+
+    static <E> List<E> ofStickyList(CustomPolicy policy, int size, IntFunction<? extends E> function) {
+        if (policy.failure() != Lazy.Policy.Failure.STICKY) {
+            throw new UnsupportedOperationException();
+        }
+        StickyList<E> list = new StickyList<>(policy, size, function);
+        return policy.concurrency() == Lazy.Policy.Concurrency.CONFINED ? new ConfinedList<>(list) : list;
     }
 
     static <K, V> Map<K, V> ofLazyMap(Set<K> keys,

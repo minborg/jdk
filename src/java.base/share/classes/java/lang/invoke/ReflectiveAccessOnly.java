@@ -30,14 +30,14 @@ import java.lang.annotation.ElementType;
 import java.lang.annotation.Retention;
 import java.lang.annotation.RetentionPolicy;
 import java.lang.annotation.Target;
-import java.util.StableFieldAccessors;
+import java.util.LazyInitializers;
 
 import jdk.internal.javac.PreviewFeature;
 
 /**
  * Indicates that a field or the elements of an array stored in a field are
  * intended to be accessed only through reflective or other indirect access
- * mechanisms, such as {@link VarHandle} or {@link StableFieldAccessors}.
+ * mechanisms, such as {@link VarHandle} or {@link LazyInitializers}.
  * <p>
  * By default, this annotation applies to the annotated field. Client code must
  * not directly read or write that field using a Java field access. The intended

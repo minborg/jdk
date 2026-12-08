@@ -33,53 +33,79 @@ import java.util.function.Supplier;
 import jdk.internal.foreign.Utils;
 import jdk.internal.javac.PreviewFeature;
 import jdk.internal.lang.LazyConstantImpl;
+import jdk.internal.util.CustomPolicy;
+import jdk.internal.util.StandardPolicies;
 
 /**
  * Factory methods for lazy suppliers and lazy unmodifiable collections.
  * <p>
- * These factories defer computation until a result is needed and cache the result
+ * The {@code ofSupplier}, {@code ofList}, {@code ofMap}, and {@code ofSet}
+ * factories defer computation until a result is needed and cache the result
  * for subsequent accesses. A supplier caches one result; a list caches an element
  * per index; a map caches a value per key; and a set caches a membership decision
  * per element candidate. Merely creating a supplier or collection does not invoke its
  * computing function.
  * <p>
- * Each factory has an overload accepting an explicit {@link Mode} and a
- * convenience overload using {@link Mode#ONCE}.
- * The mode applies independently to each cached result.
- * In every mode, once a result is installed, all normally returning accesses
+ * Each of these factories has an overload accepting an explicit {@link Policy} and a
+ * convenience overload using {@link Policy#atMostOnce()}.
+ * The policy governs access to the supplier or collection and computation of
+ * each cached result.
+ * Once a result is installed, all normally returning accesses
  * requiring that result use its installed value. The factories manage their own storage.
- * For access to caller-owned fields and array elements, use {@link StableFieldAccessors}.
+ * For access to caller-owned fields and array elements, use {@link LazyInitializers}.
  *
- * <h2 id="modes">Computation modes</h2>
+ * <h2 id="policies">Computation policies</h2>
+ * A policy selects how threads coordinate computation, how failures are handled,
+ * and how the computing thread handles recursive access to the same result.
  * <table class="striped">
- * <caption>Computation and failure policies</caption>
+ * <caption>Predefined computation policies</caption>
  * <thead>
- * <tr><th scope="col">Mode</th><th scope="col">Computation per result</th>
- *     <th scope="col">Failure</th><th scope="col">Recursive access</th></tr>
+ * <tr><th scope="col">Policy</th><th scope="col">Concurrency</th>
+ *     <th scope="col">Failure</th><th scope="col">Recursion</th></tr>
  * </thead>
  * <tbody>
- * <tr><th scope="row">{@link Mode#ONCE}</th><td>At most one invocation</td>
- *     <td>Recorded; no retry</td><td>Detected</td></tr>
- * <tr><th scope="row">{@link Mode#SERIALIZED}</th><td>One invocation at a time</td>
- *     <td>Not recorded; retry permitted</td><td>Detected</td></tr>
- * <tr><th scope="row">{@link Mode#PUBLISH}</th><td>Invocations may race</td>
- *     <td>Not recorded; retry permitted</td><td>Not detected</td></tr>
+ * <tr><th scope="row">{@link Policy#atMostOnce()}</th><td>{@link Policy.Concurrency#SERIALIZED SERIALIZED}</td>
+ *     <td>{@link Policy.Failure#STICKY STICKY}</td><td>{@link Policy.Recursion#DETECT DETECT}</td></tr>
+ * <tr><th scope="row">{@link Policy#raceToPublish()}</th><td>{@link Policy.Concurrency#PUBLISH PUBLISH}</td>
+ *     <td>{@link Policy.Failure#RETRY RETRY}</td><td>{@link Policy.Recursion#UNCHECKED UNCHECKED}</td></tr>
  * </tbody>
  * </table>
- * In {@code ONCE} mode, competing accesses to the same result wait for its computation
- * to complete successfully or with failure.
+ * Other combinations can be selected with
+ * {@link Policy#of(Policy.Concurrency, Policy.Failure, Policy.Recursion) Policy.of}.
+ * For example, {@code Policy.of(Policy.Concurrency.SERIALIZED, Policy.Failure.RETRY,
+ * Policy.Recursion.DETECT)} serializes computations and permits retry after failure.
+ *
+ * <h2 id="thread-safety">Thread safety and memory effects</h2>
+ * The computing function runs on the thread accessing the result.
+ * <ul>
+ * <li>With {@link Policy.Concurrency#CONFINED}, the thread that calls the factory
+ *     owns the returned supplier or collection for its lifetime. Access from any
+ *     other thread throws {@link WrongThreadException}, even when no computation
+ *     is required. All views of a confined collection share its owner.</li>
+ * <li>With {@link Policy.Concurrency#SERIALIZED}, at most one thread computes a given
+ *     result at a time. Competing threads wait through computation and installation,
+ *     then use the installed value or recorded failure. If the result is still
+ *     uninitialized, a waiting access may attempt the computation.</li>
+ * <li>With {@link Policy.Concurrency#PUBLISH}, multiple threads may compute candidates
+ *     for the same result. Installation is atomic. The computing function must
+ *     tolerate repeated and concurrent execution and discarded candidates.</li>
+ * </ul>
+ * With {@code SERIALIZED} or {@code PUBLISH}, computations for different collection
+ * inputs may proceed concurrently. The computing function must support such calls
+ * when the collection is accessed concurrently.
  * <p>
- * In {@code SERIALIZED} mode, at most one invocation of the computing function for
- * a result is in progress at a time. Competing accesses wait through computation
- * and publication, then return the installed result <em>without computing again</em>. If
- * an attempt fails, a waiting or later access may make another attempt. Once a result
- * is installed, no further attempt is made for that result.
+ * With {@code SERIALIZED} or {@code PUBLISH}, publication of an installed value has the
+ * {@linkplain LazyInitializers##memory-effects memory effects described by LazyInitializers}.
+ * These guarantees apply separately to each result and do not impose a total order
+ * on accesses to different results. Losing an installation race does not itself
+ * publish the actions of the losing computation. Publishing a reference does not
+ * make later mutations of the referenced object thread-safe.
  * <p>
- * In {@code PUBLISH} mode, multiple invocations may compute candidates for the same
- * result. One successful candidate is atomically installed; invocations that lose
- * the installation race discard their candidates and return the installed result.
- * Computing functions used with {@code PUBLISH} must tolerate repeated and
- * concurrent execution and discarded results.
+ * The lazy computation machinery does not cancel computation, clear interruption
+ * status, or throw {@link InterruptedException}. The computing function may itself
+ * respond to interruption. With {@code SERIALIZED}, an indefinitely blocked
+ * computation can indefinitely block competing accesses requiring the same result.
+ * No timeout or cancellation operation is provided.
  *
  * <h2 id="failures">Failures</h2>
  * Suppliers, list elements, and map values cannot have {@code null} as their computed
@@ -88,48 +114,36 @@ import jdk.internal.lang.LazyConstantImpl;
  * represent a logical {@code null}. Both {@code true} and {@code false} are valid
  * cached set-membership decisions.
  * <p>
- * In {@code ONCE} mode, if the computing function throws an unchecked exception
- * (a runtime exception or an error), the access that performed the computation throws
- * {@link NoSuchElementException} with that exception as its cause. Subsequent accesses
- * requiring that result throw {@code NoSuchElementException} with no cause and with
- * a message containing the name of the original exception's class. Computation is
- * not retried for that result. A recursive access to the same result during its
- * computation throws {@link IllegalStateException}. If that exception escapes the
- * computing function, the initiating access records the failure and throws
- * {@code NoSuchElementException} with that exception as its cause.
+ * With {@link Policy.Failure#STICKY}, each computation attempts to install either
+ * its value or a record of the unchecked exception (a runtime exception or an error)
+ * that caused it to fail.
+ * The first outcome installed for a result is final. This rule applies both when
+ * threads race under {@link Policy.Concurrency#PUBLISH} and when
+ * {@link Policy.Recursion#UNCHECKED} allows a reentrant computation on the same
+ * thread to install an outcome before the outer computation completes.
  * <p>
- * In {@code SERIALIZED} and {@code PUBLISH} modes, a throwable from the computing
+ * If a value is installed, an access uses the installed value for that result,
+ * even if its own computation failed or produced a different value.
+ * The access that records a failure throws
+ * {@link NoSuchElementException} with the original exception as its cause. Every
+ * other access observing that failure throws {@code NoSuchElementException} with
+ * no cause and a message containing the original exception's class name, even
+ * if its own computation produced a value or threw a different exception.
+ * <p>
+ * With {@link Policy.Failure#RETRY}, a throwable from the computing
  * function propagates unchanged, and a {@code null} result throws
  * {@code NullPointerException} directly. The failure is not cached. The failing
- * access still fails if another invocation installs a result before the failure
- * is reported. If no result has been installed, another access may retry, including
- * an access already waiting in {@code SERIALIZED} mode.
- * <p>
- * In {@code SERIALIZED} mode, a recursive access to the same result during its
- * computation throws {@code IllegalStateException}. If that exception escapes the
- * computing function, it propagates unchanged and the failure is not recorded;
- * another access may retry. In {@code PUBLISH} mode, recursive access to the same
- * uninitialized result is not detected and may recurse without bound.
+ * access still fails if another computation installs a value for the same result.
+ * An access whose computation succeeds uses the installed value for that result.
+ * While the result remains uninitialized, another access may retry.
  *
- * <h2 id="thread-safety">Thread safety and memory effects</h2>
- * A computing function runs on the thread accessing the result. Computations for
- * different collection inputs may proceed concurrently in every mode. In
- * {@code PUBLISH} mode, computations for the same result may also proceed concurrently.
- * Computing functions must support the concurrent invocations permitted by the mode
- * when their supplier or collection is accessed concurrently.
- * <p>
- * Installed results have the {@linkplain StableFieldAccessors##memory-effects memory
- * effects described by StableFieldAccessors}. These guarantees apply separately to each
- * result and do not impose a total order on accesses to different results. In
- * {@code PUBLISH} mode, discarding a candidate does not itself publish the actions
- * of its computation. Publishing a reference does not make later mutations of the
- * referenced object thread-safe.
- * <p>
- * The lazy computation machinery does not cancel computation, clear interruption
- * status, or throw {@link InterruptedException}. The computing function may itself
- * respond to interruption. In {@code ONCE} and {@code SERIALIZED} modes, an
- * indefinitely blocked computation can indefinitely block competing accesses
- * requiring the same result. No timeout or cancellation operation is provided.
+ * <h2 id="recursion">Recursive access</h2>
+ * With {@link Policy.Recursion#DETECT}, if a thread attempts to reenter computation
+ * of a result it is already computing, the recursive access throws
+ * {@link IllegalStateException}. The computing function can catch the exception
+ * and return a value. If the exception escapes, the selected failure policy applies.
+ * With {@link Policy.Recursion#UNCHECKED}, recursive access to an uninitialized
+ * result may recurse without bound.
  *
  * <h2 id="dependencies">Dependencies</h2>
  * A computing function can depend on other lazy suppliers or collections, or return
@@ -141,16 +155,16 @@ import jdk.internal.lang.LazyConstantImpl;
  *
  * <h2 id="performance">Performance</h2>
  * Cached results may be eligible for optimizations such as constant folding, as
- * described in {@linkplain StableFieldAccessors##performance StableFieldAccessors}.
+ * described in {@linkplain LazyInitializers##performance LazyInitializers}.
  *
- * @implSpec <p id="computing-function-retention">Each supplier or collection returned
- *           by the factories in this class strongly references its computing function
- *           until every result has either an installed value or, in {@code ONCE} mode,
- *           a recorded failure, whereafter said reference is released. Hence,
- *           the function and captured objects may then be garbage collected if they are
- *           not otherwise strongly reachable.</p>
+ * @implSpec <p id="computing-function-retention">Each lazy supplier or collection
+ *           returned by {@code ofSupplier}, {@code ofList}, {@code ofMap}, or
+ *           {@code ofSet} strongly references its computing function
+ *           until every result has either an installed value or a recorded failure.
+ *           It then releases that reference. The function and captured objects may
+ *           then be garbage collected if they are not otherwise strongly reachable.</p>
  *
- * @see StableFieldAccessors
+ * @see LazyInitializers
  * @see Supplier
  * @see List
  * @see Set
@@ -164,42 +178,92 @@ public final class Lazy {
     private Lazy() { }
 
     /**
-     * The computation and failure policy for each independently cached result.
-     * See {@linkplain Lazy##modes computation modes} and
-     * {@linkplain Lazy##failures failures} for the shared contracts.
+     * An immutable policy governing concurrent access to a supplier or collection, and failure
+     * handling and recursive access for each independently cached result.
+     * Use one of the {@linkplain Lazy##policies predefined policies} or select
+     * the three settings individually with
+     * {@link #of(Concurrency, Failure, Recursion)}. The same policy can be
+     * passed to multiple lazy supplier and collection factories.
      *
      * @since 29
      */
-    public enum Mode {
+    public sealed interface Policy permits CustomPolicy {
         /**
-         * Invokes the computing function at most once per result and records failures.
-         * Competing accesses wait for the computation, and recursive access to the
-         * result being computed is detected.
+         * How access to a lazy supplier or collection is coordinated.
+         * See {@linkplain Lazy##thread-safety Thread safety and memory effects}.
+         * @since 29
          */
-        ONCE,
+        enum Concurrency {
+            /**
+             * Only the thread that creates the supplier or collection may access
+             * it. Access by any other thread throws {@link WrongThreadException}.
+             * This also applies to all views of a confined collection.
+             */
+            CONFINED,
+            /** Computations may race to install an outcome for the same result. */
+            PUBLISH,
+            /** At most one thread computes a given result at a time. */
+            SERIALIZED
+        }
 
         /**
-         * Allows at most one invocation of the computing function per result to be
-         * in progress at a time and does not record failures. Competing accesses
-         * wait through computation and publication; after success, they do not invoke
-         * the computing function; after failure, a waiting or later access may retry.
-         * Recursive access to the result being computed is detected. Once a result is
-         * installed, it is retained without further computation.
+         * How a computation failure affects the current access and other accesses
+         * to the same result.
+         * See {@linkplain Lazy##failures Failures}.
+         * @since 29
          */
-        SERIALIZED,
+        enum Failure {
+            /** A later access may retry a failed computation. */
+            RETRY,
+            /** A failure can be recorded as the final outcome for this result. */
+            STICKY
+        }
 
         /**
-         * Allows competing computations, installs one successful result, and does not
-         * record failures. Failed computations may be retried, and recursive access
-         * is not detected.
+         * How the computing thread handles recursive access to the same result.
+         * See {@linkplain Lazy##recursion Recursive access}.
+         * @since 29
          */
-        PUBLISH
+        enum Recursion {
+            /** Recursive access is unchecked and may recurse without bound. */
+            UNCHECKED,
+            /** Reentering computation of the same result on the same thread throws {@link IllegalStateException}. */
+            DETECT
+        }
+
+        /**
+         * {@return a policy with the specified settings}
+         *
+         * @param concurrency the concurrency policy for the supplier or collection
+         * @param failure how computation failures are handled
+         * @param recursion how recursive access to the same result is handled
+         * @throws NullPointerException if any argument is null
+         */
+        static Policy of(Concurrency concurrency, Failure failure, Recursion recursion) {
+            return CustomPolicy.of(concurrency, failure, recursion);
+        }
+
+        /**
+         * {@return the policy that invokes the computing function at most once per
+         * result, records failures, and detects recursion}
+         */
+        static Policy atMostOnce() {
+            return StandardPolicies.AT_MOST_ONCE;
+        }
+
+        /**
+         * {@return the policy that allows computations to race to publish one result,
+         * permits retry after failure, and leaves recursion unchecked}
+         */
+        static Policy raceToPublish() {
+            return StandardPolicies.RACE_TO_PUBLISH;
+        }
     }
 
     /**
-     * {@return a new lazy supplier using {@link Mode#ONCE}}
-     * Equivalent to {@link #ofSupplier(Mode, Supplier)
-     * ofSupplier(Mode.ONCE, computingFunction)}.
+     * {@return a new lazy supplier using {@link Policy#atMostOnce()}}
+     * Equivalent to {@link #ofSupplier(Policy, Supplier)
+     * ofSupplier(Policy.atMostOnce(), computingFunction)}.
      *
      * @param computingFunction the function computing a non-null result
      * @param <T> the result type
@@ -207,18 +271,20 @@ public final class Lazy {
      * @since 29
      */
     public static <T> Supplier<T> ofSupplier(Supplier<? extends T> computingFunction) {
-        return ofSupplier(Mode.ONCE, computingFunction);
+        return ofSupplier(Policy.atMostOnce(), computingFunction);
     }
 
     /**
      * {@return a new supplier that lazily computes and caches a non-null result}
-     * The returned supplier uses the specified {@linkplain ##modes mode} and follows
+     * The returned supplier uses the specified {@linkplain ##policies policy} and follows
      * the shared {@linkplain ##failures failure} and
      * {@linkplain ##thread-safety thread-safety} contracts. Its {@link Supplier#get()}
      * method returns the installed result, computing it if necessary.
      * This method returns a new supplier even if {@code computingFunction} is itself
      * a supplier returned by an earlier invocation of a factory in this class.
-     * In {@code ONCE} and {@code SERIALIZED} modes, computation is coordinated
+     * With {@link Policy.Concurrency#CONFINED}, calling {@code get()} from any
+     * thread other than the one that called this factory throws {@link WrongThreadException}.
+     * With {@link Policy.Concurrency#SERIALIZED}, computation is coordinated
      * independently of the returned supplier's monitor. Holding that monitor
      * when calling {@code get()} does not by itself constitute recursive access.
      * <p>
@@ -238,29 +304,29 @@ public final class Lazy {
      * }
      * }
      *
-     * @param mode the computation and failure policy
+     * @param policy the policy for the supplied result
      * @param computingFunction the function computing a non-null result
      * @param <T> the result type
      * @throws NullPointerException if either argument is null
      * @since 29
      */
-    public static <T> Supplier<T> ofSupplier(Mode mode,
+    public static <T> Supplier<T> ofSupplier(Policy policy,
                                              Supplier<? extends T> computingFunction) {
 
-        Objects.requireNonNull(mode);
+        Objects.requireNonNull(policy);
         Objects.requireNonNull(computingFunction);
-        if (mode != Mode.ONCE) {
-            // Implementations for SERIALIZED and PUBLISH are not yet provided.
-            throw new UnsupportedOperationException();
+        if (policy == Policy.atMostOnce()) {
+            return LazyConstantImpl.ofLazy(computingFunction);
         }
-        return LazyConstantImpl.ofLazy(computingFunction);
+        var result = LazyCollections.ofStickyList((CustomPolicy) policy, 1, _ -> computingFunction.get());
+        return () -> result.get(0);
     }
 
     /**
      * {@return a new lazily computed list of the provided {@code size} using
-     * {@link Mode#ONCE}}
-     * Equivalent to {@link #ofList(Mode, int, IntFunction)
-     * ofList(Mode.ONCE, size, computingFunction)}.
+     * {@link Policy#atMostOnce()}}
+     * Equivalent to {@link #ofList(Policy, int, IntFunction)
+     * ofList(Policy.atMostOnce(), size, computingFunction)}.
      *
      * @param size the size of the returned list
      * @param computingFunction the function computing a non-null element for an index
@@ -271,21 +337,21 @@ public final class Lazy {
      */
     public static <E> List<E> ofList(int size,
                                     IntFunction<? extends E> computingFunction) {
-        return ofList(Mode.ONCE, size, computingFunction);
+        return ofList(Policy.atMostOnce(), size, computingFunction);
     }
 
     /**
      * {@return a new lazily computed list of the provided {@code size}}
-     * The returned list is {@linkplain Collection##unmodifiable unmodifiable}, with
-     * one independently cached, non-null element per index. Accessing an element,
-     * for example through {@link List#get(int)}, computes it if necessary using the
-     * specified {@linkplain ##modes mode}.
+     * The returned list is {@linkplain Collection##unmodifiable unmodifiable}.
+     * Accessing an element, for example through {@link List#get(int)}, computes it
+     * if necessary using the specified {@linkplain ##policies policy}.
+     * With {@link Policy.Concurrency#CONFINED}, only the thread that calls this
+     * factory may access the list or any of its views.
+     * Under every policy, each index has its own independently computed and cached
+     * non-null element.
      * <p>
      * The list follows the <a href="doc-files/coll-reference.html#lazy-collections">
-     * shared specification for lazy collections</a>. It can be modeled as a
-     * {@code List<Supplier<E>>}, with each supplier created by
-     * {@link #ofSupplier(Mode, Supplier)} using the same mode; an implementation may
-     * provide better performance and storage efficiency than this model.
+     * shared specification for lazy collections</a>.
      * <p>
      * The elements of its {@link List#subList(int, int) subList} and
      * {@link List#reversed() reversed} views are also lazily computed and share the
@@ -309,34 +375,32 @@ public final class Lazy {
      * }
      * }
      *
-     * @param mode the computation and failure policy for each index
+     * @param policy the policy for the list and its element computations
      * @param size the size of the returned list
      * @param computingFunction the function computing a non-null element for an index
      * @param <E> the element type
      * @throws IllegalArgumentException if {@code size} is negative
-     * @throws NullPointerException if {@code mode} or {@code computingFunction} is null
+     * @throws NullPointerException if {@code policy} or {@code computingFunction} is null
      * @since 29
      */
-    public static <E> List<E> ofList(Mode mode,
+    public static <E> List<E> ofList(Policy policy,
                                      int size,
                                      IntFunction<? extends E> computingFunction) {
 
-        Objects.requireNonNull(mode);
+        Objects.requireNonNull(policy);
         Utils.checkNonNegativeArgument(size, "size");
         Objects.requireNonNull(computingFunction);
-        if (mode != Mode.ONCE) {
-            // Implementations for SERIALIZED and PUBLISH are not yet provided.
-            throw new UnsupportedOperationException();
+        if (policy == Policy.atMostOnce()) {
+            return LazyCollections.ofLazyList(size, computingFunction);
         }
-        // A computed list is not Serializable, even when empty.
-        return LazyCollections.ofLazyList(size, computingFunction);
+        return LazyCollections.ofStickyList((CustomPolicy) policy, size, computingFunction);
     }
 
     /**
      * {@return a new lazily computed map with the provided {@code keys} using
-     * {@link Mode#ONCE}}
-     * Equivalent to {@link #ofMap(Mode, Set, Function)
-     * ofMap(Mode.ONCE, keys, computingFunction)}.
+     * {@link Policy#atMostOnce()}}
+     * Equivalent to {@link #ofMap(Policy, Set, Function)
+     * ofMap(Policy.atMostOnce(), keys, computingFunction)}.
      *
      * @param keys the non-null keys of the returned map
      * @param computingFunction the function computing a non-null value for a key
@@ -347,21 +411,20 @@ public final class Lazy {
      */
     public static <K, V> Map<K, V> ofMap(Set<? extends K> keys,
                                         Function<? super K, ? extends V> computingFunction) {
-        return ofMap(Mode.ONCE, keys, computingFunction);
+        return ofMap(Policy.atMostOnce(), keys, computingFunction);
     }
 
     /**
      * {@return a new lazily computed map with the provided {@code keys}}
-     * The returned map is {@linkplain Collection##unmodifiable unmodifiable}, with
-     * one independently cached, non-null value per key. Accessing a value, for
-     * example through {@link Map#get(Object)}, computes it if necessary using the
-     * specified {@linkplain ##modes mode}.
+     * The returned map is {@linkplain Collection##unmodifiable unmodifiable}.
+     * Under every {@linkplain ##policies policy}, the map computes and caches
+     * a non-null value independently for each key. Accessing a value, for example
+     * through {@link Map#get(Object)}, computes it if necessary.
+     * With {@link Policy.Concurrency#CONFINED}, only the thread that calls this
+     * factory may access the map or any of its views.
      * <p>
      * The map follows the <a href="doc-files/coll-reference.html#lazy-collections">
-     * shared specification for lazy collections</a>. It can be modeled as a
-     * {@code Map<K, Supplier<V>>}, with each supplier created by
-     * {@link #ofSupplier(Mode, Supplier)} using the same mode; an implementation may
-     * provide better performance and storage efficiency than this model.
+     * shared specification for lazy collections</a>.
      * <p>
      * The values exposed by its {@link Map#values() values} and
      * {@link Map#entrySet() entrySet} views are also lazily computed and share the
@@ -392,7 +455,7 @@ public final class Lazy {
      * }
      * }
      *
-     * @param mode the computation and failure policy for each key
+     * @param policy the policy for the map and its value computations
      * @param keys the non-null keys of the returned map
      * @param computingFunction the function computing a non-null value for a key
      * @param <K> the key type
@@ -400,16 +463,15 @@ public final class Lazy {
      * @throws NullPointerException if any argument is null or {@code keys} contains null
      * @since 29
      */
-    public static <K, V> Map<K, V> ofMap(Mode mode,
+    public static <K, V> Map<K, V> ofMap(Policy policy,
                                          Set<? extends K> keys,
                                          Function<? super K, ? extends V> computingFunction) {
 
-        Objects.requireNonNull(mode);
+        Objects.requireNonNull(policy);
         // Protect against TOC-TOU attacks; also checks keys and their elements for null.
         final Set<K> keyCopies = Set.copyOf(keys);
         Objects.requireNonNull(computingFunction);
-        if (mode != Mode.ONCE) {
-            // Implementations for SERIALIZED and PUBLISH are not yet provided.
+        if (policy != Policy.atMostOnce()) {
             throw new UnsupportedOperationException();
         }
         // Test the original set to retain the enum-key specialization.
@@ -425,9 +487,9 @@ public final class Lazy {
 
     /**
      * {@return a new lazily computed set drawn from {@code elementCandidates}
-     * using {@link Mode#ONCE}}
-     * Equivalent to {@link #ofSet(Mode, Set, Predicate)
-     * ofSet(Mode.ONCE, elementCandidates, computingFunction)}.
+     * using {@link Policy#atMostOnce()}}
+     * Equivalent to {@link #ofSet(Policy, Set, Predicate)
+     * ofSet(Policy.atMostOnce(), elementCandidates, computingFunction)}.
      *
      * @param elementCandidates the non-null candidates for membership
      * @param computingFunction the predicate computing a candidate's membership
@@ -438,23 +500,23 @@ public final class Lazy {
      */
     public static <E> Set<E> ofSet(Set<? extends E> elementCandidates,
                                   Predicate<? super E> computingFunction) {
-        return ofSet(Mode.ONCE, elementCandidates, computingFunction);
+        return ofSet(Policy.atMostOnce(), elementCandidates, computingFunction);
     }
 
     /**
      * {@return a new lazily computed set drawn from {@code elementCandidates}}
-     * The returned set is {@linkplain Collection##unmodifiable unmodifiable}, with
-     * one independently cached membership decision per candidate. Accessing a
-     * candidate's membership, for example through {@link Set#contains(Object)},
-     * computes it if necessary using the specified {@linkplain ##modes mode}.
-     * A {@code true} decision includes the candidate in the set; {@code false}
-     * excludes it. Both decisions remain cached for the lifetime of the set.
+     * The returned set is {@linkplain Collection##unmodifiable unmodifiable}.
+     * Under every {@linkplain ##policies policy}, the set computes and caches a
+     * membership decision independently for each candidate. Testing a candidate
+     * with {@link Set#contains(Object)} computes its membership if necessary.
+     * A cached decision of {@code true} includes the candidate in the set,
+     * while {@code false} excludes it. The decision remains cached for the
+     * lifetime of the set.
+     * With {@link Policy.Concurrency#CONFINED}, only the thread that calls this
+     * factory may access the set or any of its views.
      * <p>
      * The set follows the <a href="doc-files/coll-reference.html#lazy-collections">
-     * shared specification for lazy collections</a>. It can be modeled as a
-     * {@code Map<E, Supplier<Boolean>>}, with each supplier created by
-     * {@link #ofSupplier(Mode, Supplier)} using the same mode; an implementation may
-     * provide better performance and storage efficiency than this model.
+     * shared specification for lazy collections</a>.
      * <p>
      * The candidates are copied at construction; subsequent modifications to
      * {@code elementCandidates} are not reflected in the returned set. The supplied
@@ -482,7 +544,7 @@ public final class Lazy {
      * }
      * }
      *
-     * @param mode the computation and failure policy for each candidate
+     * @param policy the policy for the set and its membership computations
      * @param elementCandidates the non-null candidates for membership
      * @param computingFunction the predicate computing a candidate's membership
      * @param <E> the element type
@@ -490,17 +552,16 @@ public final class Lazy {
      *         {@code elementCandidates} contains null
      * @since 29
      */
-    public static <E> Set<E> ofSet(Mode mode,
+    public static <E> Set<E> ofSet(Policy policy,
                                    Set<? extends E> elementCandidates,
                                    Predicate<? super E> computingFunction) {
 
-        Objects.requireNonNull(mode);
+        Objects.requireNonNull(policy);
         Objects.requireNonNull(elementCandidates);
         Objects.requireNonNull(computingFunction);
-        if (mode != Mode.ONCE) {
-            // Validate the candidates before reporting an unsupported mode.
+        if (policy != Policy.atMostOnce()) {
+            // Validate the candidates before reporting an unsupported policy.
             Set.copyOf(elementCandidates);
-            // Implementations for SERIALIZED and PUBLISH are not yet provided.
             throw new UnsupportedOperationException();
         }
         return LazyCollections.ofLazySet(elementCandidates, computingFunction);

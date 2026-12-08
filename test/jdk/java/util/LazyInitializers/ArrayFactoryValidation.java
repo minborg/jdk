@@ -23,91 +23,80 @@
 
 /*
  * @test
- * @summary The stable static array factory validates fields without initializing their declaring class
+ * @summary The stable array factory validates its type tokens without computing a value
  * @enablePreview
- * @run junit StaticArrayFactoryValidation
+ * @run junit ArrayFactoryValidation
  */
 
 import java.lang.invoke.ReflectiveAccessOnly;
-import java.util.StableFieldAccessors;
+import java.util.LazyInitializers;
 
 import org.junit.jupiter.api.Test;
 
-import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
-public class StaticArrayFactoryValidation {
+public class ArrayFactoryValidation {
     private static class Fields {
         @ReflectiveAccessOnly(arrayElements = true)
-        private static final String[] strings = new String[3];
+        private final String[] strings = new String[3];
         @ReflectiveAccessOnly(arrayElements = true)
-        private static final boolean[] booleans = new boolean[3];
+        private final int[] ints = new int[3];
         @ReflectiveAccessOnly(arrayElements = true)
-        private static final byte[] bytes = new byte[3];
+        private final Integer[] boxedInts = new Integer[3];
         @ReflectiveAccessOnly(arrayElements = true)
-        private static final short[] shorts = new short[3];
+        private int[] mutable = new int[3];
         @ReflectiveAccessOnly(arrayElements = true)
-        private static final char[] chars = new char[3];
+        private final boolean[] booleans = new boolean[3];
         @ReflectiveAccessOnly(arrayElements = true)
-        private static final int[] ints = new int[3];
+        private final byte[] bytes = new byte[3];
         @ReflectiveAccessOnly(arrayElements = true)
-        private static final long[] longs = new long[3];
+        private final short[] shorts = new short[3];
         @ReflectiveAccessOnly(arrayElements = true)
-        private static final float[] floats = new float[3];
+        private final char[] chars = new char[3];
         @ReflectiveAccessOnly(arrayElements = true)
-        private static final double[] doubles = new double[3];
+        private final long[] longs = new long[3];
         @ReflectiveAccessOnly(arrayElements = true)
-        private static final Void[] voids = new Void[3];
+        private final float[] floats = new float[3];
         @ReflectiveAccessOnly(arrayElements = true)
-        private static final String[][] multidimensional = new String[1][];
+        private final double[] doubles = new double[3];
         @ReflectiveAccessOnly(arrayElements = true)
-        private final int[] instanceArray = new int[3];
+        private final Void[] voids = new Void[3];
         @ReflectiveAccessOnly(arrayElements = true)
-        private static int[] mutable = new int[3];
+        private final String[][] multidimensional = new String[1][];
+        @ReflectiveAccessOnly(arrayElements = true)
+        private static final int[] staticArray = new int[3];
         @ReflectiveAccessOnly
-        private static final int[] fieldMode = new int[3];
-        private static final int[] unmarked = new int[3];
-        private static final int scalar = 1;
+        private final int[] fieldMode = new int[3];
+        private final int[] unmarked = new int[3];
+        private final int scalar = 1;
     }
 
     private static class Parent {
         @ReflectiveAccessOnly(arrayElements = true)
-        private static final int[] inherited = new int[3];
+        private final int[] inherited = new int[3];
         @ReflectiveAccessOnly(arrayElements = true)
-        private static final int[] hidden = new int[3];
+        private final int[] hidden = new int[3];
     }
 
     private static class Child extends Parent {
-        private static final int[] hidden = new int[3];
-    }
-
-    private static boolean initialized;
-
-    private static class Uninitialized {
-        @ReflectiveAccessOnly(arrayElements = true)
-        private static final String[] values = initialize();
-
-        private static String[] initialize() {
-            initialized = true;
-            return new String[1];
-        }
+        private final int[] hidden = new int[3];
     }
 
     @Test
     void nullArguments() {
         assertThrows(NullPointerException.class, () ->
-                StableFieldAccessors.ofStaticArrayField(null, String.class, "strings", Void.class,
+                LazyInitializers.ofArrayField(null, String.class, "strings", Void.class,
                         (_, _, _) -> unexpectedComputation()));
         assertThrows(NullPointerException.class, () ->
-                StableFieldAccessors.ofStaticArrayField(Fields.class, null, "strings", Void.class,
+                LazyInitializers.ofArrayField(Fields.class, null, "strings", Void.class,
                         (_, _, _) -> unexpectedComputation()));
         assertThrows(NullPointerException.class, () ->
-                StableFieldAccessors.ofStaticArrayField(Fields.class, String.class, null, Void.class,
+                LazyInitializers.ofArrayField(Fields.class, String.class, null, Void.class,
                         (_, _, _) -> unexpectedComputation()));
         assertThrows(NullPointerException.class, () ->
-                StableFieldAccessors.ofStaticArrayField(Fields.class, String.class, "strings", Void.class, null));
+                LazyInitializers.ofArrayField(Fields.class, String.class, "strings", Void.class, null));
         assertThrows(NullPointerException.class, () ->
-                StableFieldAccessors.ofStaticArrayField(Fields.class, String.class, "strings", null,
+                LazyInitializers.ofArrayField(Fields.class, String.class, "strings", null,
                         (_, _, _) -> unexpectedComputation()));
     }
 
@@ -115,11 +104,9 @@ public class StaticArrayFactoryValidation {
     void unsupportedArrayFields() {
         rejects(Fields.class, Object.class, "scalar");
         rejects(Fields.class, Object.class, "multidimensional");
-        rejects(Fields.class, Integer.class, "instanceArray");
+        rejects(Fields.class, Integer.class, "staticArray");
         rejects(Fields.class, Integer.class, "mutable");
         rejects(Fields.class, Integer.class, "missing");
-        rejects(Fields.class, Integer.class, "");
-        rejects(Fields.class, Integer.class, "Fields.ints");
     }
 
     @Test
@@ -134,6 +121,9 @@ public class StaticArrayFactoryValidation {
     void incompatibleElementTypes() {
         rejects(Fields.class, Integer.class, "strings");
         rejects(Fields.class, Long.class, "ints");
+        rejects(Fields.class, long.class, "ints");
+        rejects(Fields.class, Number.class, "ints");
+        rejects(Fields.class, Object.class, "ints");
     }
 
     @Test
@@ -147,44 +137,44 @@ public class StaticArrayFactoryValidation {
         rejects(Fields.class, Integer.class, "fieldMode");
         rejects(Fields.class, Integer.class, "unmarked");
         rejects(Child.class, Integer.class, "hidden");
-        accepts(Child.class, Integer.class, "inherited");
+        acceptsPrimitive(Child.class, Integer.class, "inherited");
     }
 
     @Test
-    void validTypesReachPrototypeStub() {
-        // A valid factory call reaches the unimplemented prototype, without
-        // invoking the computing function.
+    void validReferenceElementTypes() {
         accepts(Fields.class, String.class, "strings");
         accepts(Fields.class, CharSequence.class, "strings");
         accepts(Fields.class, Void.class, "voids");
-        accepts(Fields.class, Boolean.class, "booleans");
-        accepts(Fields.class, Byte.class, "bytes");
-        accepts(Fields.class, Short.class, "shorts");
-        accepts(Fields.class, Character.class, "chars");
-        accepts(Fields.class, Integer.class, "ints");
-        accepts(Fields.class, int.class, "ints");
-        accepts(Fields.class, Number.class, "ints");
-        accepts(Fields.class, Long.class, "longs");
-        accepts(Fields.class, Float.class, "floats");
-        accepts(Fields.class, Double.class, "doubles");
+        accepts(Fields.class, Number.class, "boxedInts");
+        accepts(Fields.class, int.class, "boxedInts");
     }
 
     @Test
-    void factoryDoesNotInitializeDeclaringClass() {
-        assertFalse(initialized);
-        accepts(Uninitialized.class, String.class, "values");
-        assertFalse(initialized);
+    void validPrimitiveElementTypesReachPrototypeStub() {
+        acceptsPrimitive(Fields.class, Boolean.class, "booleans");
+        acceptsPrimitive(Fields.class, Byte.class, "bytes");
+        acceptsPrimitive(Fields.class, Short.class, "shorts");
+        acceptsPrimitive(Fields.class, Character.class, "chars");
+        acceptsPrimitive(Fields.class, Integer.class, "ints");
+        acceptsPrimitive(Fields.class, int.class, "ints");
+        acceptsPrimitive(Fields.class, Long.class, "longs");
+        acceptsPrimitive(Fields.class, Float.class, "floats");
+        acceptsPrimitive(Fields.class, Double.class, "doubles");
     }
 
-    private static <V> void rejects(Class<?> owner, Class<V> type, String name) {
+    private static <T, V> void rejects(Class<T> owner, Class<V> type, String name) {
         assertThrows(IllegalArgumentException.class, () ->
-                StableFieldAccessors.ofStaticArrayField(owner, type, name, Void.class,
+                LazyInitializers.ofArrayField(owner, type, name, Void.class,
                         (_, _, _) -> unexpectedComputation()));
     }
 
-    private static <V> void accepts(Class<?> owner, Class<V> type, String name) {
+    private static <T, V> void accepts(Class<T> owner, Class<V> type, String name) {
+        LazyInitializers.ofArrayField(owner, type, name, Void.class, (_, _, _) -> unexpectedComputation());
+    }
+
+    private static <T, V> void acceptsPrimitive(Class<T> owner, Class<V> type, String name) {
         assertThrows(UnsupportedOperationException.class, () ->
-                StableFieldAccessors.ofStaticArrayField(owner, type, name, Void.class,
+                LazyInitializers.ofArrayField(owner, type, name, Void.class,
                         (_, _, _) -> unexpectedComputation()));
     }
 

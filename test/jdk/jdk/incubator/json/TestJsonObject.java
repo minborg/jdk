@@ -133,6 +133,21 @@ public class TestJsonObject {
         }
 
         @Test
+        void testDuplicateAfterReusingNameBuffer() {
+            var json = """
+                    {
+                      "n\\u0061me": 1,
+                      "longer\\tmember": 2,
+                      "name": 3
+                    }
+                    """;
+            var expected = "Duplicate member name: \"name\" was already parsed. " +
+                    "Path: \"{\". Location: line 3, position 2.";
+            assertEquals(expected, assertThrows(JsonParseException.class, () -> Json.parse(json)).getMessage());
+            assertEquals(expected, assertThrows(JsonParseException.class, () -> Json.parse(json.toCharArray())).getMessage());
+        }
+
+        @Test
         void testDuplicateKeyEqualityUnescapedVariant() {
             var json =
                     """

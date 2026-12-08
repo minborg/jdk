@@ -70,14 +70,21 @@ public final class LazyInitializersUtil {
         if (arrayComponentType == void.class || arrayComponentType.isArray()) {
             throw new IllegalArgumentException("Unsupported array component type: " + arrayComponentType);
         }
-        Class<?> componentType = Wrapper.asWrapperType(arrayType.getComponentType());
+        Class<?> componentType = arrayType.getComponentType();
         Class<?> valueType = Wrapper.asWrapperType(arrayComponentType);
-        checkClassAccess(caller, componentType);
+        checkClassAccess(caller, Wrapper.asWrapperType(componentType));
         checkClassAccess(caller, valueType);
-        if (!valueType.isAssignableFrom(componentType)) {
-            throw new IllegalArgumentException("Array component type " + componentType.getName()
-                    + " is not assignable to " + valueType.getName());
+        if (!isCompatibleType(componentType, valueType)) {
+            throw new IllegalArgumentException("Array component type " + componentType.getTypeName()
+                    + " is incompatible with type token " + arrayComponentType.getTypeName());
         }
+    }
+
+    private static boolean isCompatibleType(Class<?> declaredType, Class<?> token) {
+        if (declaredType.isPrimitive()) {
+            return token == declaredType || token == Wrapper.asWrapperType(declaredType);
+        }
+        return token.isAssignableFrom(declaredType);
     }
 
     public static void checkFieldFinalState(Field field, boolean isFinal) {
@@ -136,9 +143,9 @@ public final class LazyInitializersUtil {
                     throw new IllegalArgumentException("Access not allowed to field " + name + " from " + caller.getName());
                 }
                 final Class<?> actualFieldType = field.getType();
-                // Allow boxing from the actual type to the desired type
-                if (!fieldType.isAssignableFrom(actualFieldType) && !fieldType.isAssignableFrom(Wrapper.asWrapperType(actualFieldType))) {
-                    throw new IllegalArgumentException("Field type of " + name + " is " + actualFieldType.getName() + " which is not assignable to " + fieldType.getName());
+                if (!isCompatibleType(actualFieldType, fieldType)) {
+                    throw new IllegalArgumentException("Field type " + actualFieldType.getTypeName()
+                            + " of " + name + " is incompatible with type token " + fieldType.getTypeName());
                 }
                 if (Modifier.isStatic(modifiers) != isStatic) {
                     throw new IllegalArgumentException("Field " + name

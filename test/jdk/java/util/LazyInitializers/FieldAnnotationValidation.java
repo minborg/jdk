@@ -29,7 +29,7 @@
  */
 
 import java.lang.invoke.ReflectiveAccessOnly;
-import java.util.StableFieldAccessors;
+import java.util.LazyInitializers;
 
 import org.junit.jupiter.api.Test;
 
@@ -66,7 +66,7 @@ public class FieldAnnotationValidation {
     }
 
     @Test
-    void annotatedFieldsReachPrototypeStub() {
+    void annotatedFieldsPassValidation() {
         acceptsInstance(Fields.class, String.class, "instanceMarked");
         acceptsStatic(Fields.class, String.class, "staticMarked");
     }
@@ -92,26 +92,24 @@ public class FieldAnnotationValidation {
     }
 
     private static <T> void acceptsInstance(Class<T> owner, Class<?> type, String name) {
-        assertThrows(UnsupportedOperationException.class, () ->
-                StableFieldAccessors.ofField(owner, type, name, Void.class,
-                        (_, _) -> unexpectedComputation()));
+        LazyInitializers.ofField(owner, type, name, Void.class, (_, _) -> unexpectedComputation());
     }
 
     private static void acceptsStatic(Class<?> owner, Class<?> type, String name) {
         assertThrows(UnsupportedOperationException.class, () ->
-                StableFieldAccessors.ofStaticField(owner, type, name, Void.class,
+                LazyInitializers.ofStaticField(owner, type, name, Void.class,
                         (_, _) -> unexpectedComputation()));
     }
 
     private static <T> void rejectsInstance(Class<T> owner, Class<?> type, String name) {
         assertThrows(IllegalArgumentException.class, () ->
-                StableFieldAccessors.ofField(owner, type, name, Void.class,
+                LazyInitializers.ofField(owner, type, name, Void.class,
                         (_, _) -> unexpectedComputation()));
     }
 
     private static <V> void rejectsStatic(Class<?> owner, Class<V> type, String name) {
         assertThrows(IllegalArgumentException.class, () ->
-                StableFieldAccessors.ofStaticField(owner, type, name, Void.class,
+                LazyInitializers.ofStaticField(owner, type, name, Void.class,
                         (_, _) -> unexpectedComputation()));
     }
 

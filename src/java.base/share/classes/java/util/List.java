@@ -118,7 +118,7 @@ import java.util.function.UnaryOperator;
  * </ul>
  *
  * <p>For unmodifiable lists with lazily computed elements, see
- * {@link Lazy#ofList(Lazy.Mode, int, java.util.function.IntFunction) Lazy.ofList}.
+ * {@link Lazy#ofList(Lazy.Policy, int, java.util.function.IntFunction) Lazy.ofList}.
  *
  * <p>This interface is a member of the
  * <a href="{@docRoot}/java.base/java/util/package-summary.html#CollectionsFramework">

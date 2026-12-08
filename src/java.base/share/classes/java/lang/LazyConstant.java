@@ -185,7 +185,7 @@ import java.util.function.Supplier;
  *          <p>
  *          While it's possible to store an array inside a lazy constant, doing so will
  *          not result in improved access performance of the array elements. Instead, a
- *          {@linkplain Lazy#ofList(Lazy.Mode, int, IntFunction) lazy list} of arbitrary depth can
+ *          {@linkplain Lazy#ofList(Lazy.Policy, int, IntFunction) lazy list} of arbitrary depth can
  *          be used, which provides constant components.
  *          <p>
  *          The {@code LazyConstant} type is not {@link Serializable}.
@@ -205,8 +205,8 @@ import java.util.function.Supplier;
  *
  * @see Optional
  * @see Supplier
- * @see Lazy#ofList(Lazy.Mode, int, IntFunction)
- * @see Lazy#ofMap(Lazy.Mode, Set, Function)
+ * @see Lazy#ofList(Lazy.Policy, int, IntFunction)
+ * @see Lazy#ofMap(Lazy.Policy, Set, Function)
  * @jls 12.4 Initialization of Classes and Interfaces
  * @jls 17.4.5 Happens-before Order
  */

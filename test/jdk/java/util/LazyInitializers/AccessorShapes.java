@@ -23,24 +23,23 @@
 
 /*
  * @test
- * @summary Stable accessor factories express storage and context shapes through OfScalar and OfArray
+ * @summary Lazy initializer factories return the sealed OfScalar and OfArray interfaces
  * @enablePreview
  * @run junit AccessorShapes
  */
 
 import java.lang.invoke.ReflectiveAccessOnly;
-import java.util.Arrays;
+import java.util.LazyInitializers;
+import java.util.LazyInitializers.OfArray;
+import java.util.LazyInitializers.OfScalar;
 import java.util.Optional;
 import java.util.Set;
-import java.util.StableFieldAccessors;
-import java.util.StableFieldAccessors.OfArray;
-import java.util.StableFieldAccessors.OfScalar;
-import java.util.stream.Collectors;
 
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 public class AccessorShapes {
     private static class Fields {
@@ -56,27 +55,31 @@ public class AccessorShapes {
 
     @Test
     void instanceFieldShapes() {
-        assertThrows(UnsupportedOperationException.class, () -> {
-            OfScalar<Fields, Void, String> accessor = StableFieldAccessors.ofField(
-                    Fields.class, String.class, "value", Void.class,
-                    (_, _) -> unexpectedComputation());
-        });
-        assertThrows(UnsupportedOperationException.class, () -> {
-            OfScalar<Fields, Integer, String> accessor = StableFieldAccessors.ofField(
-                    Fields.class, String.class, "value", Integer.class,
-                    (Fields _, Integer _) -> unexpectedComputation());
-        });
+        Fields receiver = new Fields();
+        OfScalar<Fields, Void, String> noContext = LazyInitializers.ofField(
+                Fields.class, String.class, "value", Void.class, (_, _) -> "first");
+        OfScalar<Fields, Integer, String> withContext = LazyInitializers.ofField(
+                Fields.class, String.class, "value", Integer.class,
+                (Fields _, Integer n) -> n == null ? "default" : n.toString());
+        assertEquals("first", noContext.getOrCompute(receiver));
+        assertEquals("first", withContext.getOrCompute(receiver, 42));
+        Fields other = new Fields();
+        assertEquals("default", withContext.getOrCompute(other));
+        assertEquals("default", withContext.getOrCompute(other, 42));
+        Fields explicit = new Fields();
+        assertEquals("42", withContext.getOrCompute(explicit, 42));
+        assertEquals("42", withContext.getOrCompute(explicit));
     }
 
     @Test
     void staticFieldShapes() {
         assertThrows(UnsupportedOperationException.class, () -> {
-            OfScalar<Void, Void, String> accessor = StableFieldAccessors.ofStaticField(
+            OfScalar<Void, Void, String> accessor = LazyInitializers.ofStaticField(
                     Fields.class, String.class, "staticValue", Void.class,
                     (_, _) -> unexpectedComputation());
         });
         assertThrows(UnsupportedOperationException.class, () -> {
-            OfScalar<Void, Integer, String> accessor = StableFieldAccessors.ofStaticField(
+            OfScalar<Void, Integer, String> accessor = LazyInitializers.ofStaticField(
                     Fields.class, String.class, "staticValue", Integer.class,
                     (_, _) -> unexpectedComputation());
         });
@@ -84,50 +87,51 @@ public class AccessorShapes {
 
     @Test
     void instanceArrayShapes() {
-        assertThrows(UnsupportedOperationException.class, () -> {
-            OfArray<Fields, Void, String> accessor = StableFieldAccessors.ofArrayField(
-                    Fields.class, String.class, "array", Void.class,
-                    (_, _, _) -> unexpectedComputation());
-        });
-        assertThrows(UnsupportedOperationException.class, () -> {
-            OfArray<Fields, Integer, String> accessor = StableFieldAccessors.ofArrayField(
-                    Fields.class, String.class, "array", Integer.class,
-                    (Fields _, int _, Integer _) -> unexpectedComputation());
-        });
+        Fields receiver = new Fields();
+        OfArray<Fields, Void, String> noContext = LazyInitializers.ofArrayField(
+                Fields.class, String.class, "array", Void.class, (_, i, _) -> "first" + i);
+        OfArray<Fields, Integer, String> withContext = LazyInitializers.ofArrayField(
+                Fields.class, String.class, "array", Integer.class,
+                (Fields _, int i, Integer n) -> n == null ? "default" + i : Integer.toString(n + i));
+        assertEquals("first0", noContext.getOrCompute(receiver, 0));
+        assertEquals("first0", withContext.getOrCompute(receiver, 0, 42));
+        assertEquals("43", withContext.getOrCompute(receiver, 1, 42));
+        assertEquals("43", withContext.getOrCompute(receiver, 1));
+        assertEquals("default2", withContext.getOrCompute(receiver, 2));
+        assertEquals("default2", withContext.getOrCompute(receiver, 2, 42));
     }
 
     @Test
     void staticArrayShapes() {
         assertThrows(UnsupportedOperationException.class, () -> {
-            OfArray<Void, Void, String> accessor = StableFieldAccessors.ofStaticArrayField(
+            OfArray<Void, Void, String> accessor = LazyInitializers.ofStaticArrayField(
                     Fields.class, String.class, "staticArray", Void.class,
                     (_, _, _) -> unexpectedComputation());
         });
         assertThrows(UnsupportedOperationException.class, () -> {
-            OfArray<Void, Integer, String> accessor = StableFieldAccessors.ofStaticArrayField(
+            OfArray<Void, Integer, String> accessor = LazyInitializers.ofStaticArrayField(
                     Fields.class, String.class, "staticArray", Integer.class,
                     (_, _, _) -> unexpectedComputation());
         });
     }
 
     @Test
-    void onlyTwoAccessorInterfaces() throws ReflectiveOperationException {
-        assertEquals(Set.of(OfScalar.class, OfArray.class),
-                Arrays.stream(StableFieldAccessors.class.getDeclaredClasses())
-                        .filter(Class::isInterface)
-                        .collect(Collectors.toSet()));
-        assertEquals(Set.of(OfScalar.Computer.class),
-                Set.of(OfScalar.class.getDeclaredClasses()));
-        assertEquals(Set.of(OfArray.Computer.class),
-                Set.of(OfArray.class.getDeclaredClasses()));
+    void sealedInitializerInterfaces() throws ReflectiveOperationException {
+        var shapes = Set.of(OfScalar.class, OfArray.class);
+        assertEquals(shapes, Set.of(LazyInitializers.class.getClasses()));
+        for (Class<?> shape : shapes) {
+            assertTrue(shape.isInterface());
+            assertTrue(shape.isSealed());
+        }
+        assertEquals(Set.of(OfScalar.Computer.class), Set.of(OfScalar.class.getClasses()));
+        assertEquals(Set.of(OfArray.Computer.class), Set.of(OfArray.class.getClasses()));
         assertEquals(Object.class,
                 OfScalar.Computer.class.getMethod("compute", Object.class, Object.class).getReturnType());
         assertEquals(Object.class,
                 OfArray.Computer.class.getMethod("compute", Object.class, int.class, Object.class).getReturnType());
     }
 
-    // These methods check the invocation signatures at compile time. Accessor
-    // implementations are still prototype stubs, so there are no runtime calls.
+    // These methods check the invocation signatures at compile time.
     private static <T, C, R> void fieldInvocations(OfScalar<T, C, R> accessor,
                                                    T receiver, C context) {
         Optional<R> observed = accessor.get(receiver);

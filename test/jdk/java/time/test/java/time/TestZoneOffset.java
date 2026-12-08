@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2012, 2025, Oracle and/or its affiliates. All rights reserved.
+ * Copyright (c) 2012, 2026, Oracle and/or its affiliates. All rights reserved.
  * Copyright (c) 2025, Alibaba Group Holding Limited. All Rights Reserved.
  * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
  *
@@ -60,10 +60,18 @@
  */
 package test.java.time;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
-import java.util.Set;
+import java.time.Instant;
 import java.time.ZoneOffset;
+import java.time.zone.ZoneRules;
+import java.util.Collections;
+import java.util.Set;
+import java.util.concurrent.Callable;
+import java.util.concurrent.CyclicBarrier;
+import java.util.concurrent.Executors;
 
 import org.junit.jupiter.api.Test;
 
@@ -80,6 +88,30 @@ public class TestZoneOffset extends AbstractTest {
     @Test
     public void test_factory_ofTotalSecondsSame() {
         assertSame(ZoneOffset.ofTotalSeconds(0), ZoneOffset.UTC);
+    }
+
+    @Test
+    public void test_concurrentFirstRulesRead() throws Exception {
+        int readers = 8;
+        var start = new CyclicBarrier(readers);
+        try (var pool = Executors.newFixedThreadPool(readers)) {
+            for (int round = 0; round < 100; round++) {
+                // Non-quarter-hour offsets always start with a fresh rules cache.
+                var offset = ZoneOffset.ofTotalSeconds(3601 + round);
+                Callable<ZoneRules> readRules = () -> {
+                    start.await();
+                    var rules = offset.getRules();
+                    assertTrue(rules.isFixedOffset());
+                    assertEquals(offset, rules.getOffset(Instant.EPOCH));
+                    return rules;
+                };
+                var results = pool.invokeAll(Collections.nCopies(readers, readRules));
+                var installed = offset.getRules();
+                for (var result : results) {
+                    assertSame(installed, result.get());
+                }
+            }
+        }
     }
 
     @Test

@@ -1,0 +1,4 @@
+MismatchedFieldToken.java:40:40: compiler.err.prob.found.req: (compiler.misc.incompatible.bounds: R, (compiler.misc.eq.bounds: java.lang.Integer), (compiler.misc.upper.bounds: java.lang.Long,java.lang.Object))
+- compiler.note.preview.filename: MismatchedFieldToken.java, DEFAULT
+- compiler.note.preview.recompile
+1 error

@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2014, 2024, Oracle and/or its affiliates. All rights reserved.
+ * Copyright (c) 2014, 2026, Oracle and/or its affiliates. All rights reserved.
  * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
  *
  * This code is free software; you can redistribute it and/or modify it
@@ -25,13 +25,18 @@
 
 package com.sun.beans.introspect;
 
+import java.lang.invoke.ReflectiveAccessOnly;
 import java.lang.reflect.Method;
+import java.util.LazyInitializers;
 import java.util.List;
 import java.util.Map;
 
 import com.sun.beans.util.Cache;
 
 public final class ClassInfo {
+    private static final LazyInitializers.OfScalar<ClassInfo, Void, List<Method>> METHODS =
+            LazyInitializers.ofField(ClassInfo.class, List.class, "methods", Void.class,
+                    (info, _) -> MethodInfo.get(info.type));
     private static final ClassInfo DEFAULT = new ClassInfo(null);
     private static final Cache<Class<?>,ClassInfo> CACHE
             = new Cache<Class<?>,ClassInfo>(Cache.Kind.SOFT, Cache.Kind.SOFT) {
@@ -58,7 +63,8 @@ public final class ClassInfo {
 
     private final Object mutex = new Object();
     private final Class<?> type;
-    private volatile List<Method> methods;
+    @ReflectiveAccessOnly
+    private List<Method> methods;
     private volatile Map<String,PropertyInfo> properties;
     private volatile Map<String,EventSetInfo> eventSets;
 
@@ -67,17 +73,7 @@ public final class ClassInfo {
     }
 
     public List<Method> getMethods() {
-        List<Method> methods = this.methods;
-        if (methods == null) {
-            synchronized (this.mutex) {
-                methods = this.methods;
-                if (methods == null) {
-                    methods = MethodInfo.get(this.type);
-                    this.methods = methods;
-                }
-            }
-        }
-        return methods;
+        return METHODS.getOrComputeSerialized(mutex, this, null);
     }
 
     public Map<String,PropertyInfo> getProperties() {

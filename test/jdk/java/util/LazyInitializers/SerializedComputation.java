@@ -23,15 +23,17 @@
 
 /*
  * @test
- * @summary Serialized accessor defaults hold the monitor through publication and retry failures
+ * @summary Serialized initializer methods hold the monitor through publication and retry failures
  * @enablePreview
+ * @build java.base/java.util.TestInitializers
  * @run junit SerializedComputation
  */
 
 import java.util.ArrayList;
+import java.util.LazyInitializers.OfArray;
+import java.util.LazyInitializers.OfScalar;
 import java.util.Optional;
-import java.util.StableFieldAccessors.OfArray;
-import java.util.StableFieldAccessors.OfScalar;
+import java.util.TestInitializers;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
@@ -175,7 +177,7 @@ public class SerializedComputation {
     private static value class ValueMonitor { }
 
     // Factory implementations are still stubs. These accessors supply one atomic
-    // location and use the real interface defaults for serialized access.
+    // location and use the real methods for serialized access.
     private static final class Cell {
         final Object monitor = new Object();
         final AtomicReference<String> value = new AtomicReference<>();
@@ -188,7 +190,7 @@ public class SerializedComputation {
 
         // Model a Void.class context token. Accept Object at the method boundary
         // so a bridge cast cannot reject the context before the location is read.
-        final OfScalar<Cell, Object, String> field = new OfScalar<>() {
+        final OfScalar<Cell, Object, String> field = new TestInitializers.Scalar<>() {
             @Override
             public Optional<String> get(Cell receiver) {
                 assertSame(Cell.this, receiver);
@@ -202,7 +204,7 @@ public class SerializedComputation {
             }
         };
 
-        final OfArray<Cell, Object, String> array = new OfArray<>() {
+        final OfArray<Cell, Object, String> array = new TestInitializers.Array<>() {
             @Override
             public Optional<String> get(Cell receiver, int index) {
                 assertSame(Cell.this, receiver);
@@ -238,7 +240,7 @@ public class SerializedComputation {
         }
 
         String compute(Object context) {
-            assertTrue(Thread.holdsLock(monitor), "The serialized default must delegate only under the monitor");
+            assertTrue(Thread.holdsLock(monitor), "Serialized computation must hold the monitor");
             String observed = value.get();
             if (observed != null) {
                 return observed;
