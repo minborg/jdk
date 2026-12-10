@@ -29,6 +29,7 @@
  */
 
 import java.lang.invoke.ReflectiveAccessOnly;
+import java.lang.invoke.ReflectiveAccessOnly.Scope;
 import java.util.LazyInitializers;
 
 import org.junit.jupiter.api.Test;
@@ -38,44 +39,44 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 
 public class StaticArrayFactoryValidation {
     private static class Fields {
-        @ReflectiveAccessOnly(arrayElements = true)
+        @ReflectiveAccessOnly(Scope.ELEMENTS)
         private static final String[] strings = new String[3];
-        @ReflectiveAccessOnly(arrayElements = true)
+        @ReflectiveAccessOnly(Scope.ELEMENTS)
         private static final boolean[] booleans = new boolean[3];
-        @ReflectiveAccessOnly(arrayElements = true)
+        @ReflectiveAccessOnly(Scope.ELEMENTS)
         private static final byte[] bytes = new byte[3];
-        @ReflectiveAccessOnly(arrayElements = true)
+        @ReflectiveAccessOnly(Scope.ELEMENTS)
         private static final short[] shorts = new short[3];
-        @ReflectiveAccessOnly(arrayElements = true)
+        @ReflectiveAccessOnly(Scope.ELEMENTS)
         private static final char[] chars = new char[3];
-        @ReflectiveAccessOnly(arrayElements = true)
+        @ReflectiveAccessOnly(Scope.ELEMENTS)
         private static final int[] ints = new int[3];
-        @ReflectiveAccessOnly(arrayElements = true)
+        @ReflectiveAccessOnly(Scope.ELEMENTS)
         private static final Integer[] boxedInts = new Integer[3];
-        @ReflectiveAccessOnly(arrayElements = true)
+        @ReflectiveAccessOnly(Scope.ELEMENTS)
         private static final long[] longs = new long[3];
-        @ReflectiveAccessOnly(arrayElements = true)
+        @ReflectiveAccessOnly(Scope.ELEMENTS)
         private static final float[] floats = new float[3];
-        @ReflectiveAccessOnly(arrayElements = true)
+        @ReflectiveAccessOnly(Scope.ELEMENTS)
         private static final double[] doubles = new double[3];
-        @ReflectiveAccessOnly(arrayElements = true)
+        @ReflectiveAccessOnly(Scope.ELEMENTS)
         private static final Void[] voids = new Void[3];
-        @ReflectiveAccessOnly(arrayElements = true)
+        @ReflectiveAccessOnly(Scope.ELEMENTS)
         private static final String[][] multidimensional = new String[1][];
-        @ReflectiveAccessOnly(arrayElements = true)
+        @ReflectiveAccessOnly(Scope.ELEMENTS)
         private final int[] instanceArray = new int[3];
-        @ReflectiveAccessOnly(arrayElements = true)
+        @ReflectiveAccessOnly(Scope.ELEMENTS)
         private static int[] mutable = new int[3];
         @ReflectiveAccessOnly
-        private static final int[] fieldMode = new int[3];
+        private static final int[] fieldOnly = new int[3];
         private static final int[] unmarked = new int[3];
         private static final int scalar = 1;
     }
 
     private static class Parent {
-        @ReflectiveAccessOnly(arrayElements = true)
+        @ReflectiveAccessOnly(Scope.ELEMENTS)
         private static final int[] inherited = new int[3];
-        @ReflectiveAccessOnly(arrayElements = true)
+        @ReflectiveAccessOnly(Scope.ELEMENTS)
         private static final int[] hidden = new int[3];
     }
 
@@ -86,7 +87,7 @@ public class StaticArrayFactoryValidation {
     private static boolean initialized;
 
     private static class Uninitialized {
-        @ReflectiveAccessOnly(arrayElements = true)
+        @ReflectiveAccessOnly(Scope.ELEMENTS)
         private static final String[] values = initialize();
 
         private static String[] initialize() {
@@ -149,16 +150,14 @@ public class StaticArrayFactoryValidation {
 
     @Test
     void annotationAndResolution() {
-        rejects(Fields.class, Integer.class, "fieldMode");
+        rejects(Fields.class, Integer.class, "fieldOnly");
         rejects(Fields.class, Integer.class, "unmarked");
         rejects(Child.class, Integer.class, "hidden");
         accepts(Child.class, Integer.class, "inherited");
     }
 
     @Test
-    void validTypesReachPrototypeStub() {
-        // A valid factory call reaches the unimplemented prototype, without
-        // invoking the computing function.
+    void validTypes() {
         accepts(Fields.class, String.class, "strings");
         accepts(Fields.class, CharSequence.class, "strings");
         accepts(Fields.class, Void.class, "voids");
@@ -189,9 +188,7 @@ public class StaticArrayFactoryValidation {
     }
 
     private static <V> void accepts(Class<?> owner, Class<V> type, String name) {
-        assertThrows(UnsupportedOperationException.class, () ->
-                LazyInitializers.ofStaticArrayField(owner, type, name, Void.class,
-                        (_, _, _) -> unexpectedComputation()));
+        LazyInitializers.ofStaticArrayField(owner, type, name, Void.class, (_, _, _) -> unexpectedComputation());
     }
 
     private static <V> V unexpectedComputation() {

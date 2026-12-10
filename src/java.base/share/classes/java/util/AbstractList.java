@@ -642,9 +642,10 @@ public abstract class AbstractList<E> extends AbstractCollection<E> implements L
      * An index-based split-by-two, lazily initialized Spliterator covering
      * a List that access elements via {@link List#get}.
      *
-     * If access results in an IndexOutOfBoundsException then a
-     * ConcurrentModificationException is thrown instead (since the list has
-     * been structurally modified while traversing).
+     * An IndexOutOfBoundsException from get is translated to a
+     * ConcurrentModificationException unless the list is known to have a fixed
+     * size. A fixed-size lazy list can throw such an exception while computing
+     * an element at a valid index.
      *
      * If the List is an instance of AbstractList then concurrent modification
      * checking is performed using the AbstractList's modCount field.
@@ -652,6 +653,7 @@ public abstract class AbstractList<E> extends AbstractCollection<E> implements L
     static final class RandomAccessSpliterator<E> implements Spliterator<E> {
 
         private final List<E> list;
+        private final boolean fixedSize;
         private int index; // current index, modified on advance/split
         private int fence; // -1 until used; then one past last index
 
@@ -660,9 +662,14 @@ public abstract class AbstractList<E> extends AbstractCollection<E> implements L
         private int expectedModCount; // initialized when fence set
 
         RandomAccessSpliterator(List<E> list) {
+            this(list, false);
+        }
+
+        RandomAccessSpliterator(List<E> list, boolean fixedSize) {
             assert list instanceof RandomAccess;
 
             this.list = list;
+            this.fixedSize = fixedSize;
             this.index = 0;
             this.fence = -1;
 
@@ -674,6 +681,7 @@ public abstract class AbstractList<E> extends AbstractCollection<E> implements L
         private RandomAccessSpliterator(RandomAccessSpliterator<E> parent,
                                 int origin, int fence) {
             this.list = parent.list;
+            this.fixedSize = parent.fixedSize;
             this.index = origin;
             this.fence = fence;
 
@@ -732,10 +740,13 @@ public abstract class AbstractList<E> extends AbstractCollection<E> implements L
             return Spliterator.ORDERED | Spliterator.SIZED | Spliterator.SUBSIZED;
         }
 
-        private static <E> E get(List<E> list, int i) {
+        private E get(List<E> list, int i) {
             try {
                 return list.get(i);
             } catch (IndexOutOfBoundsException ex) {
+                if (fixedSize) {
+                    throw ex;
+                }
                 throw new ConcurrentModificationException();
             }
         }

@@ -30,6 +30,7 @@
  */
 
 import java.lang.invoke.ReflectiveAccessOnly;
+import java.lang.invoke.ReflectiveAccessOnly.Scope;
 import java.util.LazyInitializers;
 import java.util.LazyInitializers.OfArray;
 import java.util.concurrent.CountDownLatch;
@@ -42,13 +43,28 @@ import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.*;
 
 public class ReferenceArrayInitializer {
-    record Holder(@ReflectiveAccessOnly(arrayElements = true) Object[] entries) {}
+    record Holder(@ReflectiveAccessOnly(Scope.ELEMENTS) Object[] entries) {}
+
+    record AccessorOnly(Object[] entries) {
+        @Override
+        @ReflectiveAccessOnly(Scope.ELEMENTS)
+        public Object[] entries() { return entries; }
+    }
 
     value record Tag(int value) {}
 
     private static <C> OfArray<Holder, C, Object> initializer(
             Class<C> context, OfArray.Computer<Holder, C, Object> computer) {
         return LazyInitializers.ofArrayField(Holder.class, Object.class, "entries", context, computer);
+    }
+
+    @Test
+    void arrayFieldFactoryRequiresTheBackingFieldToReserveElements() throws ReflectiveOperationException {
+        assertEquals(Scope.ELEMENTS, AccessorOnly.class.getDeclaredMethod("entries")
+                .getDeclaredAnnotation(ReflectiveAccessOnly.class).value());
+        assertNull(AccessorOnly.class.getDeclaredField("entries").getDeclaredAnnotation(ReflectiveAccessOnly.class));
+        assertThrows(IllegalArgumentException.class, () -> LazyInitializers.ofArrayField(
+                AccessorOnly.class, Object.class, "entries", Void.class, (_, _, _) -> "value"));
     }
 
     @Test

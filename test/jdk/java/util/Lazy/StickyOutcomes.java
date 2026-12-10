@@ -42,6 +42,7 @@ import jdk.test.lib.Utils;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.EnumSource;
 
 import static java.util.concurrent.TimeUnit.MILLISECONDS;
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -73,7 +74,7 @@ class StickyOutcomes {
     @ParameterizedTest
     @CsvSource({"VALUE, FAILURE", "FAILURE, VALUE", "VALUE, VALUE", "FAILURE, FAILURE"})
     void publishingRace(Candidate winner, Candidate loser) throws Exception {
-        var policy = Policy.of(Policy.Concurrency.PUBLISH, Policy.Failure.STICKY, Policy.Recursion.DETECT);
+        var policy = Policy.of(Policy.Concurrency.PUBLISH, Policy.Failure.STICKY);
         var calls = new AtomicInteger();
         var firstEntered = new CompletableFuture<Void>();
         var releaseFirst = new CompletableFuture<Void>();
@@ -102,9 +103,10 @@ class StickyOutcomes {
         assertEquals(2, calls.get());
     }
 
-    @Test
-    void publishingDetectsReentryOnlyForTheSameResult() {
-        var policy = Policy.of(Policy.Concurrency.PUBLISH, Policy.Failure.STICKY, Policy.Recursion.DETECT);
+    @ParameterizedTest
+    @EnumSource(Policy.Failure.class)
+    void serializedDetectsReentryOnlyForTheSameResult(Policy.Failure failure) {
+        var policy = Policy.of(Policy.Concurrency.SERIALIZED, failure);
         class Cache {
             final List<Integer> values = Lazy.ofList(policy, 2, this::compute);
 
@@ -112,7 +114,8 @@ class StickyOutcomes {
                 if (index == 0) {
                     return values.get(1);
                 }
-                assertThrows(IllegalStateException.class, () -> values.get(0));
+                // The reversed view's last element is the parent's first element.
+                assertThrows(IllegalStateException.class, () -> values.reversed().get(1));
                 return 42;
             }
         }
@@ -122,7 +125,7 @@ class StickyOutcomes {
 
     @Test
     void confinedAccessChecksIncludeViewsAndTraversal() throws Exception {
-        var policy = Policy.of(Policy.Concurrency.CONFINED, Policy.Failure.STICKY, Policy.Recursion.UNCHECKED);
+        var policy = Policy.of(Policy.Concurrency.CONFINED, Policy.Failure.STICKY);
         var supplier = Lazy.ofSupplier(policy, () -> 42);
         var list = Lazy.ofList(policy, 4, i -> i);
         var view = list.subList(1, 4).reversed();
@@ -152,11 +155,12 @@ class StickyOutcomes {
     @ParameterizedTest
     @CsvSource({
         "CONFINED, VALUE, FAILURE",   "CONFINED, FAILURE, VALUE",
-        "SERIALIZED, VALUE, FAILURE", "SERIALIZED, FAILURE, VALUE",
+        "UNCOORDINATED, VALUE, FAILURE", "UNCOORDINATED, FAILURE, VALUE",
+        "UNCOORDINATED, VALUE, VALUE",   "UNCOORDINATED, FAILURE, FAILURE",
         "PUBLISH, VALUE, FAILURE",    "PUBLISH, FAILURE, VALUE"
     })
     void reentrantSubList(Policy.Concurrency concurrency, Candidate inner, Candidate outer) {
-        var policy = Policy.of(concurrency, Policy.Failure.STICKY, Policy.Recursion.UNCHECKED);
+        var policy = Policy.of(concurrency, Policy.Failure.STICKY);
         class Cache {
             int calls;
             Object innerObservation;

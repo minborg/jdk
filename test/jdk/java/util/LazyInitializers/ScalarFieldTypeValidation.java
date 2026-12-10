@@ -39,6 +39,7 @@ import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 public class ScalarFieldTypeValidation {
     private static class Fields {
@@ -50,6 +51,8 @@ public class ScalarFieldTypeValidation {
         private List<Attribute<?>> attributes;
         @ReflectiveAccessOnly
         private static List<Attribute<?>> staticAttributes;
+        @ReflectiveAccessOnly
+        private static String text;
     }
 
     @Test
@@ -80,10 +83,21 @@ public class ScalarFieldTypeValidation {
         OfScalar<Fields, Void, List<Attribute<?>>> instance = LazyInitializers.ofField(
                 Fields.class, List.class, "attributes", Void.class, (_, _) -> List.of());
         assertEquals(List.of(), instance.getOrCompute(new Fields(), null));
-        assertThrows(UnsupportedOperationException.class, () -> {
-            OfScalar<Void, Void, List<Attribute<?>>> initializer = LazyInitializers.ofStaticField(
-                    Fields.class, List.class, "staticAttributes", Void.class, (_, _) -> List.of());
-        });
+        OfScalar<Void, Void, List<Attribute<?>>> initializer = LazyInitializers.ofStaticField(
+                Fields.class, List.class, "staticAttributes", Void.class, (_, _) -> List.of());
+        assertEquals(List.of(), initializer.getOrCompute(null));
+        assertEquals(List.of(), initializer.get(null).orElseThrow());
+    }
+
+    @Test
+    void staticReferenceCandidatesUseDeclaredFieldType() {
+        OfScalar<Void, Object, Object> initializer = LazyInitializers.ofStaticField(
+                Fields.class, Object.class, "text", Object.class, (_, candidate) -> candidate);
+        assertThrows(ClassCastException.class, () -> initializer.getOrCompute(null, 42));
+        assertThrows(IllegalArgumentException.class, () -> initializer.getOrCompute(null));
+        assertTrue(initializer.get(null).isEmpty());
+        assertEquals("valid", initializer.getOrCompute(null, "valid"));
+        assertEquals("valid", initializer.get(null).orElseThrow());
     }
 
     private static <R> R unexpectedComputation() {

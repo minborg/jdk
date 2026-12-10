@@ -23,29 +23,33 @@
 
 /*
  * @test
- * @summary Stable field factories require the field mode of ReflectiveAccessOnly
+ * @summary Scalar initializer factories require the ReflectiveAccessOnly annotation to reserve the field
  * @enablePreview
  * @run junit FieldAnnotationValidation
  */
 
 import java.lang.invoke.ReflectiveAccessOnly;
+import java.lang.invoke.ReflectiveAccessOnly.Scope;
 import java.util.LazyInitializers;
 
 import org.junit.jupiter.api.Test;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 public class FieldAnnotationValidation {
     private static class Fields {
         @ReflectiveAccessOnly
         private String instanceMarked;
-        @ReflectiveAccessOnly(arrayElements = false)
+        @ReflectiveAccessOnly(Scope.DECLARATION)
         private static String staticMarked;
         private String instanceUnmarked;
         private static String staticUnmarked;
-        @ReflectiveAccessOnly(arrayElements = true)
+        @ReflectiveAccessOnly(Scope.ELEMENTS)
         private String[] instanceElementsOnly;
-        @ReflectiveAccessOnly(arrayElements = true)
+        @ReflectiveAccessOnly(Scope.ELEMENTS)
         private static String[] staticElementsOnly;
     }
 
@@ -68,7 +72,7 @@ public class FieldAnnotationValidation {
     @Test
     void annotatedFieldsPassValidation() {
         acceptsInstance(Fields.class, String.class, "instanceMarked");
-        acceptsStatic(Fields.class, String.class, "staticMarked");
+        acceptsStatic(Fields.class, "staticMarked");
     }
 
     @Test
@@ -78,7 +82,7 @@ public class FieldAnnotationValidation {
     }
 
     @Test
-    void arrayElementModeDoesNotMarkTheField() {
+    void elementsScopeDoesNotReserveTheField() {
         rejectsInstance(Fields.class, String[].class, "instanceElementsOnly");
         rejectsStatic(Fields.class, String[].class, "staticElementsOnly");
     }
@@ -86,7 +90,7 @@ public class FieldAnnotationValidation {
     @Test
     void annotationIsCheckedOnTheResolvedField() {
         acceptsInstance(Child.class, String.class, "inheritedMarked");
-        acceptsStatic(Child.class, String.class, "inheritedStaticMarked");
+        acceptsStatic(Child.class, "inheritedStaticMarked");
         rejectsInstance(Child.class, String.class, "hiddenUnmarked");
         acceptsInstance(Child.class, String.class, "hiddenMarked");
     }
@@ -95,10 +99,13 @@ public class FieldAnnotationValidation {
         LazyInitializers.ofField(owner, type, name, Void.class, (_, _) -> unexpectedComputation());
     }
 
-    private static void acceptsStatic(Class<?> owner, Class<?> type, String name) {
-        assertThrows(UnsupportedOperationException.class, () ->
-                LazyInitializers.ofStaticField(owner, type, name, Void.class,
-                        (_, _) -> unexpectedComputation()));
+    private static void acceptsStatic(Class<?> owner, String name) {
+        var initializer = LazyInitializers.ofStaticField(owner, String.class, name,
+                Void.class, (_, _) -> "Some value");
+        assertTrue(initializer.get(null).isEmpty());
+        String installed = initializer.getOrCompute(null);
+        assertEquals("Some value", installed);
+        assertSame(installed, initializer.get(null).orElseThrow());
     }
 
     private static <T> void rejectsInstance(Class<T> owner, Class<?> type, String name) {

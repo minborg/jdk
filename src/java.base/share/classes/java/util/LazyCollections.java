@@ -27,7 +27,7 @@ package java.util;
 
 import jdk.internal.lang.LazyConstantImpl;
 import jdk.internal.misc.Unsafe;
-import jdk.internal.util.CustomPolicy;
+import jdk.internal.util.lazy.CustomPolicy;
 import jdk.internal.util.ImmutableBitSetPredicate;
 import jdk.internal.vm.annotation.AOTSafeClassInitializer;
 import jdk.internal.vm.annotation.ForceInline;
@@ -36,6 +36,7 @@ import jdk.internal.vm.annotation.Stable;
 import java.lang.reflect.Array;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.BiConsumer;
+import java.util.function.BiFunction;
 import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.function.IntFunction;
@@ -66,11 +67,11 @@ final class LazyCollections {
         private final Mutexes mutexes;
         private final Throwables throwables;
 
-        private LazyList(int size, IntFunction<? extends E> computingFunction) {
+        private LazyList(Lazy.Policy.Failure failure, int size, IntFunction<? extends E> computingFunction) {
             this.elements = newGenericArray(size);
             this.functionHolder = new FunctionHolder<>(computingFunction, size);
             this.mutexes = new Mutexes(size);
-            this.throwables = new Throwables(size);
+            this.throwables = failure == Lazy.Policy.Failure.STICKY ? new Throwables(size) : null;
             super(size);
         }
 
@@ -82,7 +83,7 @@ final class LazyCollections {
         }
 
         private E getSlowPath(int i) {
-            return orElseComputeSlowPath(elements, i, mutexes, throwables, i, functionHolder);
+            return orElseComputeSlowPath(elements, i, mutexes, throwables, i, functionHolder, IntFunction::apply);
         }
 
         @SuppressWarnings("unchecked")
@@ -151,50 +152,40 @@ final class LazyCollections {
 
     }
 
-    @jdk.internal.ValueBased
-    private static final class StickyList<E> extends AbstractLazyList<E> {
-        private record Failure(String exceptionType) { }
+    private record Failure(String exceptionType) { }
 
-        // A thread can be computing several different results before it reenters one.
-        private record Computation(Object[] outcomes, int index, Computation previous) {
-            static final ThreadLocal<Computation> CURRENT = new ThreadLocal<>();
+    @SuppressWarnings("unchecked")
+    private static <E> E value(Object outcome, Throwable cause) {
+        if (outcome instanceof Failure failure) {
+            throw new NoSuchElementException("Lazy computation failed with " + failure.exceptionType, cause);
         }
+        return (E) outcome;
+    }
 
+    @FunctionalInterface
+    private interface IndexedFunction<K, V> {
+        V apply(K key, int index);
+    }
+
+    private static final class PublishingValues<K, V> implements IndexedFunction<K, V> {
         @Stable
         private final Object[] outcomes;
-        private final FunctionHolder<IntFunction<? extends E>> functionHolder;
-        private final Mutexes mutexes;
-        private final boolean detectRecursion;
+        private final FunctionHolder<IndexedFunction<K, V>> functionHolder;
+        private final boolean sticky;
 
-        StickyList(CustomPolicy policy, int size, IntFunction<? extends E> function) {
-            super(size);
-            outcomes = new Object[size];
+        PublishingValues(CustomPolicy policy, int size, int backingSize, IndexedFunction<K, V> function) {
+            outcomes = new Object[backingSize];
             functionHolder = new FunctionHolder<>(function, size);
-            mutexes = policy.concurrency() == Lazy.Policy.Concurrency.SERIALIZED ? new Mutexes(size) : null;
-            detectRecursion = policy.recursion() == Lazy.Policy.Recursion.DETECT;
+            sticky = policy.failure() == Lazy.Policy.Failure.STICKY;
         }
 
         @Override
-        public E get(int index) {
-            long offset = offsetFor(Objects.checkIndex(index, size));
+        public V apply(K key, int index) {
+            long offset = offsetFor(index);
             Object outcome = UNSAFE.getReferenceAcquire(outcomes, offset);
             if (outcome != null) {
                 return value(outcome, null);
             }
-            if (mutexes != null) {
-                Object mutex = mutexes.acquireMutex(offset);
-                if (mutex != null) {
-                    synchronized (mutex) {
-                        return compute(index, offset);
-                    }
-                }
-                // All outcomes have been installed and their mutexes released.
-                return value(UNSAFE.getReferenceAcquire(outcomes, offset), null);
-            }
-            return compute(index, offset);
-        }
-
-        private E compute(int index, long offset) {
             // Snapshot the function before rechecking the outcome. A null function
             // means the last installation has completed, including for this index.
             var function = functionHolder.function();
@@ -202,54 +193,84 @@ final class LazyCollections {
             if (installed != null) {
                 return value(installed, null);
             }
-            if (!detectRecursion) {
-                return computeAndInstall(function, index, offset);
-            }
-            Computation previous = Computation.CURRENT.get();
-            for (var c = previous; c != null; c = c.previous) {
-                if (c.outcomes == outcomes && c.index == index) {
-                    throw new IllegalStateException("Recursive lazy computation");
-                }
-            }
-            Computation.CURRENT.set(new Computation(outcomes, index, previous));
-            try {
-                return computeAndInstall(function, index, offset);
-            } finally {
-                if (previous == null) {
-                    Computation.CURRENT.remove();
-                } else {
-                    Computation.CURRENT.set(previous);
-                }
-            }
-        }
-
-        private E computeAndInstall(IntFunction<? extends E> function, int index, long offset) {
             Object candidate;
             Throwable cause = null;
             try {
-                candidate = Objects.requireNonNull(function.apply(index));
+                candidate = Objects.requireNonNull(function.apply(key, index));
             } catch (RuntimeException | Error ex) {
+                if (!sticky) {
+                    throw ex;
+                }
                 candidate = new Failure(ex.getClass().getName());
                 cause = ex;
             }
             // Another thread, or a nested computation on this thread, may have won.
-            Object installed = UNSAFE.compareAndExchangeReference(outcomes, offset, null, candidate);
+            installed = UNSAFE.compareAndExchangeReference(outcomes, offset, null, candidate);
             if (installed != null) {
                 return value(installed, null);
             }
             functionHolder.countDown();
-            if (mutexes != null) {
-                mutexes.releaseMutex(offset);
-            }
             return value(candidate, cause);
         }
 
-        @SuppressWarnings("unchecked")
-        private E value(Object outcome, Throwable cause) {
-            if (outcome instanceof Failure failure) {
-                throw new NoSuchElementException("Lazy computation failed with " + failure.exceptionType, cause);
+    }
+
+    // Access is either thread-confined or coordinated externally by the caller.
+    private static final class UncoordinatedValues<K, V> implements IndexedFunction<K, V> {
+        private final Object[] outcomes;
+        private final boolean sticky;
+        private IndexedFunction<K, V> function;
+        private int remaining;
+
+        UncoordinatedValues(CustomPolicy policy, int size, int backingSize, IndexedFunction<K, V> function) {
+            this.outcomes = new Object[backingSize];
+            this.sticky = policy.failure() == Lazy.Policy.Failure.STICKY;
+            this.function = size == 0 ? null : function;
+            this.remaining = size;
+        }
+
+        @Override
+        public V apply(K key, int index) {
+            Object outcome = outcomes[index];
+            if (outcome != null) {
+                return value(outcome, null);
             }
-            return (E) outcome;
+            Object candidate;
+            Throwable cause = null;
+            try {
+                candidate = Objects.requireNonNull(function.apply(key, index));
+            } catch (RuntimeException | Error ex) {
+                if (!sticky) {
+                    throw ex;
+                }
+                candidate = new Failure(ex.getClass().getName());
+                cause = ex;
+            }
+            // A reentrant access can install an outcome while the function runs.
+            outcome = outcomes[index];
+            if (outcome != null) {
+                return value(outcome, null);
+            }
+            outcomes[index] = candidate;
+            if (--remaining == 0) {
+                function = null;
+            }
+            return value(candidate, cause);
+        }
+    }
+
+    @jdk.internal.ValueBased
+    private static final class PolicyList<E> extends AbstractLazyList<E> {
+        private final IndexedFunction<Void, E> values;
+
+        PolicyList(CustomPolicy policy, int size, IntFunction<? extends E> function) {
+            super(size);
+            values = uncheckedValues(policy, size, size, (_, i) -> function.apply(i));
+        }
+
+        @Override
+        public E get(int index) {
+            return values.apply(null, Objects.checkIndex(index, size));
         }
     }
 
@@ -263,7 +284,7 @@ final class LazyCollections {
         private final Integer min;
         private final IntPredicate member;
 
-        public LazyEnumMap(Set<K> set,
+        public LazyEnumMap(CustomPolicy policy, Set<K> set,
                            Class<K> enumType,
                            int min,
                            int backingSize,
@@ -272,7 +293,7 @@ final class LazyCollections {
             this.enumType = enumType;
             this.min = min;
             this.member = member;
-            super(set, set.size(), backingSize, computingFunction);
+            super(policy, set, backingSize, computingFunction);
         }
 
         @Override
@@ -311,16 +332,22 @@ final class LazyCollections {
         // Use an unmodifiable map with known entries that are @Stable. Lookups through this map can be folded because
         // it is created using Map.ofEntries. This allows us to avoid creating a separate hashing function.
         private final Map<K, Integer> indexMapper;
+        @Stable
+        private final K[] keysByIndex;
 
-        public LazyMap(Set<K> keys, Function<? super K, ? extends V> computingFunction) {
+        public LazyMap(CustomPolicy policy, Set<K> keys, Function<? super K, ? extends V> computingFunction) {
             @SuppressWarnings("unchecked")
             final Entry<K, Integer>[] entries = (Entry<K, Integer>[]) new Entry<?, ?>[keys.size()];
+            final K[] storedKeys = newGenericArray(keys.size());
             int i = 0;
             for (K k : keys) {
-                entries[i] = Map.entry(k, i++);
+                storedKeys[i] = k;
+                entries[i] = Map.entry(k, i);
+                i++;
             }
+            this.keysByIndex = storedKeys;
             this.indexMapper = Map.ofEntries(entries);
-            super(keys, i, i, computingFunction);
+            super(policy, keys, i, computingFunction);
         }
 
         @ForceInline
@@ -328,9 +355,7 @@ final class LazyCollections {
         public V getOrDefault(Object key, V defaultValue) {
             final Integer index = indexMapper.get(key);
             if (index != null) {
-                @SuppressWarnings("unchecked")
-                final K k = (K) key;
-                return orElseCompute(k, index);
+                return orElseCompute(keysByIndex[index], index);
             }
             return defaultValue;
         }
@@ -347,17 +372,36 @@ final class LazyCollections {
     }
 
     @jdk.internal.vm.annotation.TrustFinalFields
+    private static final class SerializedMapValues<K, V>
+            extends FunctionHolder<Function<? super K, ? extends V>> implements IndexedFunction<K, V> {
+        private final Mutexes mutexes;
+        private final Throwables throwables;
+        @Stable
+        private final V[] values;
+
+        SerializedMapValues(Lazy.Policy.Failure failure, int size, int backingSize, Function<? super K, ? extends V> function) {
+            super(function, size);
+            values = newGenericArray(backingSize);
+            mutexes = new Mutexes(backingSize);
+            throwables = failure == Lazy.Policy.Failure.STICKY ? new Throwables(backingSize) : null;
+        }
+
+        @Override
+        @SuppressWarnings("unchecked")
+        @ForceInline
+        public V apply(K key, int index) {
+            V v = (V) UNSAFE.getReferenceAcquire(values, offsetFor(index));
+            return v != null ? v : orElseComputeSlowPath(values, index, mutexes, throwables, key, this, Function::apply);
+        }
+    }
+
+    @jdk.internal.vm.annotation.TrustFinalFields
     private static abstract sealed class AbstractLazyMap<K, V>
             extends ImmutableCollections.AbstractImmutableMap<K, V> {
 
-        private final Mutexes mutexes;
-        private final Throwables throwables;
         private final int size;
-        private final FunctionHolder<Function<? super K, ? extends V>> functionHolder;
+        private final IndexedFunction<K, V> functionHolder;
         private final Set<Entry<K, V>> entrySet;
-        // This field shadows AbstractMap.values which is of another type
-        @Stable
-        private final V[] values;
         // This field shadows AbstractMap.keySet which is not trusted
         private final Set<K> keySet;
 
@@ -366,17 +410,15 @@ final class LazyCollections {
         @Stable
         private long hash;
 
-        private AbstractLazyMap(Set<K> keySet,
-                                int size,
+        private AbstractLazyMap(CustomPolicy policy,
+                                Set<K> keySet,
                                 int backingSize,
                                 Function<? super K, ? extends V> computingFunction) {
-            this.size = size;
-            this.functionHolder = new FunctionHolder<>(computingFunction, size);
-            this.values = newGenericArray(backingSize);
-            this.mutexes = new Mutexes(backingSize);
-            this.throwables = new Throwables(backingSize);
+            this.size = keySet.size();
+            this.functionHolder = policy.concurrency() == Lazy.Policy.Concurrency.SERIALIZED
+                    ? new SerializedMapValues<>(policy.failure(), size, backingSize, computingFunction)
+                    : uncheckedValues(policy, size, backingSize, (key, _) -> computingFunction.apply(key));
             this.keySet = keySet;
-            super();
             this.entrySet = LazyMapEntrySet.of(this);
         }
 
@@ -435,15 +477,9 @@ final class LazyCollections {
             return getOrDefault(key, null);
         }
 
-        @SuppressWarnings("unchecked")
         @ForceInline
         final V orElseCompute(K key, int index) {
-            final long offset = offsetFor(index);
-            final V v = (V) UNSAFE.getReferenceAcquire(values, offset);
-            if (v != null) {
-                return v;
-            }
-            return orElseComputeSlowPath(values, index, mutexes, throwables, key, functionHolder);
+            return functionHolder.apply(key, index);
         }
 
         @jdk.internal.vm.annotation.TrustFinalFields
@@ -578,9 +614,9 @@ final class LazyCollections {
         @Stable
         private long hash;
 
-        public LazySet(Set<? extends E> elementCandidates,
+        public LazySet(Lazy.Policy policy, Set<? extends E> elementCandidates,
                        Predicate<? super E> computingFunction) {
-            this.map = Lazy.ofMap(Lazy.Policy.atMostOnce(), elementCandidates, computingFunction::test);
+            this.map = Lazy.ofMap(policy, elementCandidates, computingFunction::test);
             super();
         }
 
@@ -739,8 +775,8 @@ final class LazyCollections {
      * Class names are used instead of Class objects to avoid pinning class loaders after
      * a failed computation.
      * <p>
-     * This class is not thread safe across indices. However, it will always be accessed
-     * under the same monitor for a given index.
+     * A failure is recorded under the per-index monitor. Other threads observe it
+     * after acquiring that monitor or observing its release through {@link Mutexes}.
      */
     private static final class Throwables {
 
@@ -773,15 +809,16 @@ final class LazyCollections {
 
 
     @SuppressWarnings("unchecked")
-    private static <T> T orElseComputeSlowPath(final T[] array,
+    private static <K, T, F> T orElseComputeSlowPath(final T[] array,
                                        final int index,
                                        final Mutexes mutexes,
                                        final Throwables throwables,
-                                       final Object input,
-                                       final FunctionHolder<?> functionHolder) {
+                                       final K input,
+                                       final FunctionHolder<F> functionHolder,
+                                       final BiFunction<F, K, T> compute) {
         final long offset = offsetFor(index);
         final Object mutex = mutexes.acquireMutex(offset);
-        if (mutex == null) {
+        if (mutex == null || mutex == Mutexes.TOMB_STONE) {
             // There might be a race where the value is already computed and
             // the mutex is cleared, so we need to re-check the value again
             final T t = (T) UNSAFE.getReferenceAcquire(array, offset);
@@ -796,29 +833,28 @@ final class LazyCollections {
         synchronized (mutex) {
             final T t = array[index];  // Plain semantics suffice here
             if (t == null) {
-                throwIfPreviousException(index, throwables, input);
+                if (throwables != null) {
+                    throwIfPreviousException(index, throwables, input);
+                }
                 try {
-                    final T newValue = switch (functionHolder.function()) {
-                        case IntFunction<?> iFun -> (T) iFun.apply((int) input);
-                        case Function<?, ?> fun  -> ((Function<Object, T>) fun).apply(input);
-                        default                  -> throw cannotReachHere(functionHolder, input);
-                    };
-                    Objects.requireNonNull(newValue);
+                    final T newValue = Objects.requireNonNull(compute.apply(functionHolder.function(), input));
 
-                    // The mutex is not reentrant so we know newValue should be returned
+                    // Same-result reentry is rejected before entering this monitor.
                     set(array, index, mutex, newValue);
                     return newValue;
                 } catch (Throwable x) {
+                    if (throwables == null) {
+                        throw x;
+                    }
                     throwables.set(index, x);
                     // Wrap the initial throwable without pinning its class loader.
                     throw noSuchElementException(x.getClass().getName(), input, x);
                 } finally {
-                    // Reduce the counter and if it reaches zero, clear the reference
-                    // to the underlying holder.
-                    functionHolder.countDown();
-
-                    // We do not need the mutex anymore
-                    mutexes.releaseMutex(offset);
+                    // RETRY needs the same function and mutex until a value is installed.
+                    if (throwables != null || array[index] != null) {
+                        functionHolder.countDown();
+                        mutexes.releaseMutex(offset);
+                    }
                 }
             }
             return t;
@@ -868,7 +904,7 @@ final class LazyCollections {
      * @param <U> the underlying function type
      */
     @AOTSafeClassInitializer
-    private static final class FunctionHolder<U> {
+    private static class FunctionHolder<U> {
 
         private static final long COUNTER_OFFSET = UNSAFE.objectFieldOffset(FunctionHolder.class, "counter");
 
@@ -910,31 +946,33 @@ final class LazyCollections {
 
     // Factories
 
-    static <E> List<E> ofLazyList(int size,
-                                         IntFunction<? extends E> computingFunction) {
-        return new LazyList<>(size, computingFunction);
-    }
-
-    static <E> List<E> ofStickyList(CustomPolicy policy, int size, IntFunction<? extends E> function) {
-        if (policy.failure() != Lazy.Policy.Failure.STICKY) {
-            throw new UnsupportedOperationException();
+    static <E> List<E> ofLazyList(CustomPolicy policy, int size, IntFunction<? extends E> function) {
+        if (policy.concurrency() == Lazy.Policy.Concurrency.SERIALIZED) {
+            return new LazyList<>(policy.failure(), size, function);
         }
-        StickyList<E> list = new StickyList<>(policy, size, function);
+        List<E> list = new PolicyList<>(policy, size, function);
         return policy.concurrency() == Lazy.Policy.Concurrency.CONFINED ? new ConfinedList<>(list) : list;
     }
 
-    static <K, V> Map<K, V> ofLazyMap(Set<K> keys,
-                                             Function<? super K, ? extends V> computingFunction) {
-        return new LazyMap<>(keys, computingFunction);
+    private static <K, V> IndexedFunction<K, V> uncheckedValues(CustomPolicy policy, int size, int backingSize,
+                                                                 IndexedFunction<K, V> function) {
+        return policy.concurrency() == Lazy.Policy.Concurrency.PUBLISH
+                ? new PublishingValues<>(policy, size, backingSize, function)
+                : new UncoordinatedValues<>(policy, size, backingSize, function);
     }
 
-    static <E> Set<E> ofLazySet(Set<? extends E> elementCandidates,
-                                       Predicate<? super E> computingFunction) {
-        return new LazySet<>(elementCandidates, computingFunction);
+    static <K, V> Map<K, V> ofLazyMap(CustomPolicy policy, Set<K> keys,
+                                       Function<? super K, ? extends V> computingFunction) {
+        return new LazyMap<>(policy, keys, computingFunction);
+    }
+
+    static <E> Set<E> ofLazySet(Lazy.Policy policy, Set<? extends E> elementCandidates,
+                                Predicate<? super E> computingFunction) {
+        return new LazySet<>(policy, elementCandidates, computingFunction);
     }
 
     @SuppressWarnings("unchecked")
-    static <K, E extends Enum<E>, V> Map<K, V> ofLazyMapWithEnumKeys(Set<K> keys,
+    static <K, E extends Enum<E>, V> Map<K, V> ofLazyMapWithEnumKeys(CustomPolicy policy, Set<K> keys,
                                                                      Function<? super K, ? extends V> computingFunction) {
         // The input set is not empty
         final Class<E> enumType = ((E) keys.iterator().next()).getDeclaringClass();
@@ -949,7 +987,8 @@ final class LazyCollections {
         }
         final int backingSize = max - min + 1;
         final IntPredicate member = ImmutableBitSetPredicate.of(bitSet);
-        return (Map<K, V>) new LazyEnumMap<>((Set<E>) keys, enumType, min, backingSize, member, (Function<E, V>) computingFunction);
+        return (Map<K, V>) new LazyEnumMap<>(policy, (Set<E>) keys, enumType, min, backingSize, member,
+                (Function<E, V>) computingFunction);
     }
 
 }

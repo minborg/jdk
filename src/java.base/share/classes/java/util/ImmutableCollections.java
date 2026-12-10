@@ -301,6 +301,11 @@ class ImmutableCollections {
         }
 
         @Override
+        public Spliterator<E> spliterator() {
+            return new AbstractList.RandomAccessSpliterator<>(this, true);
+        }
+
+        @Override
         public ListIterator<E> listIterator() {
             return listIterator(0);
         }
@@ -389,14 +394,13 @@ class ImmutableCollections {
         }
 
         public E next() {
-            try {
-                int i = cursor;
-                E next = list.get(i);
-                cursor = i + 1;
-                return next;
-            } catch (IndexOutOfBoundsException e) {
+            int i = cursor;
+            if (i >= size) {
                 throw new NoSuchElementException();
             }
+            E next = list.get(i);
+            cursor = i + 1;
+            return next;
         }
 
         public void remove() {
@@ -414,14 +418,13 @@ class ImmutableCollections {
             if (!isListIterator) {
                 throw uoe();
             }
-            try {
-                int i = cursor - 1;
-                E previous = list.get(i);
-                cursor = i;
-                return previous;
-            } catch (IndexOutOfBoundsException e) {
+            int i = cursor - 1;
+            if (i < 0) {
                 throw new NoSuchElementException();
             }
+            E previous = list.get(i);
+            cursor = i;
+            return previous;
         }
 
         public int nextIndex() {

@@ -75,7 +75,10 @@ public class NullRestrictedFieldValidation {
 
     @Test
     void nullRestrictedStaticFieldsAreRejected() throws ReflectiveOperationException {
-        checkStatic("staticRestricted", true);
+        assertTrue(ValueClass.isNullRestrictedField(Fields.class.getDeclaredField("staticRestricted")));
+        assertThrows(IllegalArgumentException.class, () ->
+                LazyInitializers.ofStaticField(Fields.class, Value.class, "staticRestricted", Void.class,
+                        (_, _) -> unexpectedComputation()));
     }
 
     @Test
@@ -91,24 +94,14 @@ public class NullRestrictedFieldValidation {
     }
 
     @Test
-    void nullableStaticFieldsReachPrototypeStub() throws ReflectiveOperationException {
-        checkStatic("staticNullable", false);
-    }
-
-    private static void checkStatic(String name, boolean nullRestricted)
-            throws ReflectiveOperationException {
-        Class<? extends RuntimeException> expected = expectedException(name, nullRestricted);
-        assertThrows(expected, () ->
-                LazyInitializers.ofStaticField(Fields.class, Value.class, name, Void.class,
-                        (_, _) -> unexpectedComputation()));
-    }
-
-    private static Class<? extends RuntimeException> expectedException(
-            String name, boolean nullRestricted) throws ReflectiveOperationException {
-        assertEquals(nullRestricted,
-                ValueClass.isNullRestrictedField(Fields.class.getDeclaredField(name)));
-        // Nullable fields pass validation and reach the unimplemented accessor body.
-        return nullRestricted ? IllegalArgumentException.class : UnsupportedOperationException.class;
+    void nullableStaticField() throws ReflectiveOperationException {
+        var field = Fields.class.getDeclaredField("staticNullable");
+        assertFalse(ValueClass.isNullRestrictedField(field));
+        var initializer = LazyInitializers.ofStaticField(Fields.class, Value.class, field.getName(),
+                Void.class, (_, _) -> new Value());
+        assertTrue(initializer.get(null).isEmpty());
+        assertEquals(new Value(), initializer.getOrCompute(null));
+        assertEquals(new Value(), initializer.get(null).orElseThrow());
     }
 
     private static Value unexpectedComputation() {

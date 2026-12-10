@@ -23,36 +23,17 @@
  * questions.
  */
 
-package jdk.internal.util;
+package jdk.internal.util.lazy;
 
-import java.util.Lazy.Policy;
 import java.util.Lazy.Policy.Concurrency;
 import java.util.Lazy.Policy.Failure;
-import java.util.Lazy.Policy.Recursion;
-import java.util.Objects;
 
-import static jdk.internal.util.StandardPolicies.AT_MOST_ONCE;
-import static jdk.internal.util.StandardPolicies.RACE_TO_PUBLISH;
+/** The predefined policies returned by the lazy factories. */
+public final class StandardPolicies {
+    public static final CustomPolicy AT_MOST_ONCE =
+            new CustomPolicy(Concurrency.SERIALIZED, Failure.STICKY);
+    public static final CustomPolicy RACE_TO_PUBLISH =
+            new CustomPolicy(Concurrency.PUBLISH, Failure.RETRY);
 
-/** The settings of a predefined or custom lazy policy. */
-public record CustomPolicy(Concurrency concurrency, Failure failure, Recursion recursion) implements Policy {
-    public CustomPolicy {
-        Objects.requireNonNull(concurrency);
-        Objects.requireNonNull(failure);
-        Objects.requireNonNull(recursion);
-    }
-
-    public static Policy of(Concurrency concurrency, Failure failure, Recursion recursion) {
-        if (AT_MOST_ONCE.matches(concurrency, failure, recursion)) {
-            return AT_MOST_ONCE;
-        }
-        if (RACE_TO_PUBLISH.matches(concurrency, failure, recursion)) {
-            return RACE_TO_PUBLISH;
-        }
-        return new CustomPolicy(concurrency, failure, recursion);
-    }
-
-    private boolean matches(Concurrency concurrency, Failure failure, Recursion recursion) {
-        return this.concurrency == concurrency && this.failure == failure && this.recursion == recursion;
-    }
+    private StandardPolicies() { }
 }

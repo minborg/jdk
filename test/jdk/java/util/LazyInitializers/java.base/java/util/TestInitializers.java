@@ -23,11 +23,13 @@
 
 package java.util;
 
+import jdk.internal.util.lazy.LazyInitializersImpl;
+
 // Allow composition and serialization tests to supply instrumented storage.
 public final class TestInitializers {
     private TestInitializers() {}
 
-    public interface Scalar<T, C, R> extends LazyInitializers.ScalarImpl<T, C, R> {}
+    public interface Scalar<T, C, R> extends LazyInitializersImpl.ScalarImpl<T, C, R> {}
 
-    public interface Array<T, C, R> extends LazyInitializers.ArrayImpl<T, C, R> {}
+    public interface Array<T, C, R> extends LazyInitializersImpl.ArrayImpl<T, C, R> {}
 }

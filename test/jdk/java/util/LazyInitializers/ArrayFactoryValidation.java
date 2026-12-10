@@ -29,6 +29,7 @@
  */
 
 import java.lang.invoke.ReflectiveAccessOnly;
+import java.lang.invoke.ReflectiveAccessOnly.Scope;
 import java.util.LazyInitializers;
 
 import org.junit.jupiter.api.Test;
@@ -37,44 +38,44 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 
 public class ArrayFactoryValidation {
     private static class Fields {
-        @ReflectiveAccessOnly(arrayElements = true)
+        @ReflectiveAccessOnly(Scope.ELEMENTS)
         private final String[] strings = new String[3];
-        @ReflectiveAccessOnly(arrayElements = true)
+        @ReflectiveAccessOnly(Scope.ELEMENTS)
         private final int[] ints = new int[3];
-        @ReflectiveAccessOnly(arrayElements = true)
+        @ReflectiveAccessOnly(Scope.ELEMENTS)
         private final Integer[] boxedInts = new Integer[3];
-        @ReflectiveAccessOnly(arrayElements = true)
+        @ReflectiveAccessOnly(Scope.ELEMENTS)
         private int[] mutable = new int[3];
-        @ReflectiveAccessOnly(arrayElements = true)
+        @ReflectiveAccessOnly(Scope.ELEMENTS)
         private final boolean[] booleans = new boolean[3];
-        @ReflectiveAccessOnly(arrayElements = true)
+        @ReflectiveAccessOnly(Scope.ELEMENTS)
         private final byte[] bytes = new byte[3];
-        @ReflectiveAccessOnly(arrayElements = true)
+        @ReflectiveAccessOnly(Scope.ELEMENTS)
         private final short[] shorts = new short[3];
-        @ReflectiveAccessOnly(arrayElements = true)
+        @ReflectiveAccessOnly(Scope.ELEMENTS)
         private final char[] chars = new char[3];
-        @ReflectiveAccessOnly(arrayElements = true)
+        @ReflectiveAccessOnly(Scope.ELEMENTS)
         private final long[] longs = new long[3];
-        @ReflectiveAccessOnly(arrayElements = true)
+        @ReflectiveAccessOnly(Scope.ELEMENTS)
         private final float[] floats = new float[3];
-        @ReflectiveAccessOnly(arrayElements = true)
+        @ReflectiveAccessOnly(Scope.ELEMENTS)
         private final double[] doubles = new double[3];
-        @ReflectiveAccessOnly(arrayElements = true)
+        @ReflectiveAccessOnly(Scope.ELEMENTS)
         private final Void[] voids = new Void[3];
-        @ReflectiveAccessOnly(arrayElements = true)
+        @ReflectiveAccessOnly(Scope.ELEMENTS)
         private final String[][] multidimensional = new String[1][];
-        @ReflectiveAccessOnly(arrayElements = true)
+        @ReflectiveAccessOnly(Scope.ELEMENTS)
         private static final int[] staticArray = new int[3];
         @ReflectiveAccessOnly
-        private final int[] fieldMode = new int[3];
+        private final int[] fieldOnly = new int[3];
         private final int[] unmarked = new int[3];
         private final int scalar = 1;
     }
 
     private static class Parent {
-        @ReflectiveAccessOnly(arrayElements = true)
+        @ReflectiveAccessOnly(Scope.ELEMENTS)
         private final int[] inherited = new int[3];
-        @ReflectiveAccessOnly(arrayElements = true)
+        @ReflectiveAccessOnly(Scope.ELEMENTS)
         private final int[] hidden = new int[3];
     }
 
@@ -134,10 +135,10 @@ public class ArrayFactoryValidation {
 
     @Test
     void annotationAndResolution() {
-        rejects(Fields.class, Integer.class, "fieldMode");
+        rejects(Fields.class, Integer.class, "fieldOnly");
         rejects(Fields.class, Integer.class, "unmarked");
         rejects(Child.class, Integer.class, "hidden");
-        acceptsPrimitive(Child.class, Integer.class, "inherited");
+        accepts(Child.class, Integer.class, "inherited");
     }
 
     @Test
@@ -150,16 +151,16 @@ public class ArrayFactoryValidation {
     }
 
     @Test
-    void validPrimitiveElementTypesReachPrototypeStub() {
-        acceptsPrimitive(Fields.class, Boolean.class, "booleans");
-        acceptsPrimitive(Fields.class, Byte.class, "bytes");
-        acceptsPrimitive(Fields.class, Short.class, "shorts");
-        acceptsPrimitive(Fields.class, Character.class, "chars");
-        acceptsPrimitive(Fields.class, Integer.class, "ints");
-        acceptsPrimitive(Fields.class, int.class, "ints");
-        acceptsPrimitive(Fields.class, Long.class, "longs");
-        acceptsPrimitive(Fields.class, Float.class, "floats");
-        acceptsPrimitive(Fields.class, Double.class, "doubles");
+    void validPrimitiveElementTypes() {
+        accepts(Fields.class, Boolean.class, "booleans");
+        accepts(Fields.class, Byte.class, "bytes");
+        accepts(Fields.class, Short.class, "shorts");
+        accepts(Fields.class, Character.class, "chars");
+        accepts(Fields.class, Integer.class, "ints");
+        accepts(Fields.class, int.class, "ints");
+        accepts(Fields.class, Long.class, "longs");
+        accepts(Fields.class, Float.class, "floats");
+        accepts(Fields.class, Double.class, "doubles");
     }
 
     private static <T, V> void rejects(Class<T> owner, Class<V> type, String name) {
@@ -170,12 +171,6 @@ public class ArrayFactoryValidation {
 
     private static <T, V> void accepts(Class<T> owner, Class<V> type, String name) {
         LazyInitializers.ofArrayField(owner, type, name, Void.class, (_, _, _) -> unexpectedComputation());
-    }
-
-    private static <T, V> void acceptsPrimitive(Class<T> owner, Class<V> type, String name) {
-        assertThrows(UnsupportedOperationException.class, () ->
-                LazyInitializers.ofArrayField(owner, type, name, Void.class,
-                        (_, _, _) -> unexpectedComputation()));
     }
 
     private static <V> V unexpectedComputation() {

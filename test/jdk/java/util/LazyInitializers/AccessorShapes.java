@@ -29,6 +29,7 @@
  */
 
 import java.lang.invoke.ReflectiveAccessOnly;
+import java.lang.invoke.ReflectiveAccessOnly.Scope;
 import java.util.LazyInitializers;
 import java.util.LazyInitializers.OfArray;
 import java.util.LazyInitializers.OfScalar;
@@ -38,8 +39,8 @@ import java.util.Set;
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.fail;
 
 public class AccessorShapes {
     private static class Fields {
@@ -47,9 +48,9 @@ public class AccessorShapes {
         private String value;
         @ReflectiveAccessOnly
         private static String staticValue;
-        @ReflectiveAccessOnly(arrayElements = true)
+        @ReflectiveAccessOnly(Scope.ELEMENTS)
         private final String[] array = new String[3];
-        @ReflectiveAccessOnly(arrayElements = true)
+        @ReflectiveAccessOnly(Scope.ELEMENTS)
         private static final String[] staticArray = new String[3];
     }
 
@@ -73,16 +74,13 @@ public class AccessorShapes {
 
     @Test
     void staticFieldShapes() {
-        assertThrows(UnsupportedOperationException.class, () -> {
-            OfScalar<Void, Void, String> accessor = LazyInitializers.ofStaticField(
-                    Fields.class, String.class, "staticValue", Void.class,
-                    (_, _) -> unexpectedComputation());
-        });
-        assertThrows(UnsupportedOperationException.class, () -> {
-            OfScalar<Void, Integer, String> accessor = LazyInitializers.ofStaticField(
-                    Fields.class, String.class, "staticValue", Integer.class,
-                    (_, _) -> unexpectedComputation());
-        });
+        OfScalar<Void, Integer, String> withContext = LazyInitializers.ofStaticField(
+                Fields.class, String.class, "staticValue", Integer.class, (_, n) -> n.toString());
+        OfScalar<Void, Void, String> noContext = LazyInitializers.ofStaticField(
+                Fields.class, String.class, "staticValue", Void.class, (_, _) -> fail("Already installed"));
+        assertEquals("42", withContext.getOrCompute(null, 42));
+        assertEquals("42", noContext.get(null).orElseThrow());
+        assertEquals("42", noContext.getOrCompute(null));
     }
 
     @Test
@@ -103,22 +101,20 @@ public class AccessorShapes {
 
     @Test
     void staticArrayShapes() {
-        assertThrows(UnsupportedOperationException.class, () -> {
-            OfArray<Void, Void, String> accessor = LazyInitializers.ofStaticArrayField(
-                    Fields.class, String.class, "staticArray", Void.class,
-                    (_, _, _) -> unexpectedComputation());
-        });
-        assertThrows(UnsupportedOperationException.class, () -> {
-            OfArray<Void, Integer, String> accessor = LazyInitializers.ofStaticArrayField(
-                    Fields.class, String.class, "staticArray", Integer.class,
-                    (_, _, _) -> unexpectedComputation());
-        });
+        OfArray<Void, Void, String> noContext = LazyInitializers.ofStaticArrayField(
+                Fields.class, String.class, "staticArray", Void.class, (_, i, _) -> "first" + i);
+        OfArray<Void, Integer, String> withContext = LazyInitializers.ofStaticArrayField(
+                Fields.class, String.class, "staticArray", Integer.class, (_, i, n) -> Integer.toString(n + i));
+        assertEquals("first0", noContext.getOrCompute(null, 0));
+        assertEquals("first0", withContext.getOrCompute(null, 0, 42));
+        assertEquals("43", withContext.getOrCompute(null, 1, 42));
     }
 
     @Test
     void sealedInitializerInterfaces() throws ReflectiveOperationException {
-        var shapes = Set.of(OfScalar.class, OfArray.class);
-        assertEquals(shapes, Set.of(LazyInitializers.class.getClasses()));
+        var shapes = Set.of(OfScalar.class, OfArray.class, LazyInitializers.ArrayElements.class);
+        assertEquals(Set.of(OfScalar.class, OfArray.class, LazyInitializers.ArrayElements.class,
+                LazyInitializers.ElementComputer.class), Set.of(LazyInitializers.class.getClasses()));
         for (Class<?> shape : shapes) {
             assertTrue(shape.isInterface());
             assertTrue(shape.isSealed());
@@ -142,9 +138,5 @@ public class AccessorShapes {
                                                    T receiver, int index, C context) {
         Optional<R> observed = accessor.get(receiver, index);
         R computed = accessor.getOrCompute(receiver, index, context);
-    }
-
-    private static String unexpectedComputation() {
-        throw new AssertionError("A factory must not invoke its computing function");
     }
 }

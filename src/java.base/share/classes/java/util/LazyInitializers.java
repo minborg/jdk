@@ -27,23 +27,15 @@ package java.util;
 
 import java.lang.invoke.ReflectiveAccessOnly;
 import java.lang.invoke.VarHandle;
-import java.lang.reflect.Field;
-import java.lang.reflect.Modifier;
 import java.util.function.Function;
 import java.util.function.IntFunction;
 import java.util.function.Predicate;
 import java.util.function.Supplier;
 
 import jdk.internal.javac.PreviewFeature;
-import jdk.internal.misc.Unsafe;
 import jdk.internal.reflect.CallerSensitive;
 import jdk.internal.reflect.Reflection;
-import jdk.internal.value.ValueClass;
-import jdk.internal.vm.annotation.ForceInline;
-import jdk.internal.vm.annotation.TrustFinalFields;
-import sun.invoke.util.VerifyAccess;
-
-import static jdk.internal.invoke.LazyInitializersUtil.*;
+import jdk.internal.util.lazy.LazyInitializersImpl;
 
 /**
  * Factory methods for lazy initialization of fields and array elements.
@@ -73,7 +65,7 @@ import static jdk.internal.invoke.LazyInitializersUtil.*;
  * monitor. Neither form records failures, so failed computations may be retried.
  *
  * <h2 id="access-shapes">Locations and access shapes</h2>
- * Each factory selects a named field and returns a {@link OfScalar scalar initializer}
+ * Each field factory selects a named field and returns a {@link OfScalar scalar initializer}
  * or an {@link OfArray indexed initializer}. In the table below, {@code T} is the receiver type,
  * {@code C} is the computation context type, and {@code R} is the result type,
  * boxed for primitive storage. For a static field, the receiver type is
@@ -128,7 +120,7 @@ import static jdk.internal.invoke.LazyInitializersUtil.*;
  * by {@code contextType}. An incompatible context, or any non-null context for
  * {@code Void.class}, then causes {@code ClassCastException}.
  * <p>
- * Scalar initializers support reference and primitive fields. The array factories select
+ * Scalar initializers support reference and primitive fields. The array-field factories select
  * a static or instance field whose declared type is a one-dimensional reference
  * or primitive array. The runtime array may have more dimensions. For example,
  * if an {@code Object[]} field holds a {@code String[][]}, each index selects a
@@ -146,17 +138,24 @@ import static jdk.internal.invoke.LazyInitializersUtil.*;
  * the nearest superclass declaration is selected. An unsuitable declaration is
  * rejected rather than skipped in favor of a superclass field.
  * <p>
- * All factories are caller-sensitive: the immediate caller's privileges determine
- * access to the owner and selected field. Array factories also check access to the
- * declared component type and the element type token, boxed if primitive. These
- * access checks are performed when the initializer is created. Invoking it does not
- * repeat them. For a protected instance field declared in a different runtime package
- * from the caller, the receiver must be an instance of the caller class or a subclass.
+ * The factories are caller-sensitive: the immediate caller's privileges determine
+ * access to any named owner and selected field. Array factories also check access
+ * to the component type and the element type token, boxed if primitive. The component
+ * type comes from the declared array field or, for {@link ArrayElements}, the supplied
+ * array type token. These access checks are performed by the factory. For a protected
+ * instance field declared in a different runtime package from the caller, the receiver
+ * must be an instance of the caller class or a subclass.
  * <p>
- * A field used directly as storage must be non-final and annotated with
- * {@link ReflectiveAccessOnly} in field mode ({@code arrayElements = false}).
- * An array factory instead selects a final static or instance array field annotated
- * with {@code @ReflectiveAccessOnly(arrayElements = true)}.
+ * Scalar storage requires a non-final field annotated with {@link ReflectiveAccessOnly}
+ * to reserve the field. The default scope is {@link ReflectiveAccessOnly.Scope#DECLARATION DECLARATION}.
+ * An array field may also reserve its elements with
+ * {@link ReflectiveAccessOnly.Scope#DECLARATION_AND_ELEMENTS DECLARATION_AND_ELEMENTS}.
+ * An element descriptor can {@linkplain OfScalar#andThen(ArrayElements) bind} to such a field
+ * if the field's declared type is a one-dimensional array type assignable to
+ * the descriptor's array type.
+ * An array-field factory selects a final static or instance array field annotated
+ * with scope {@link ReflectiveAccessOnly.Scope#ELEMENTS ELEMENTS}.
+ * Each factory that selects a field checks the annotation on that field declaration.
  * The annotation declares intent but does not establish exclusive access; the
  * {@linkplain ##access-and-storage-ownership storage-ownership requirements} still apply.
  * Creating an initializer for a static field does not initialize its declaring class.
@@ -200,18 +199,20 @@ import static jdk.internal.invoke.LazyInitializersUtil.*;
  * location must use an initializer.
  *
  * <h2 id="type-compatibility">Type compatibility</h2>
- * Each factory takes a {@code Class<? super R>} token for the result. The
- * declared field type, or the declared component type for an array initializer,
- * determines which tokens the factory accepts.
+ * Each factory takes a type token for the result. A field factory checks the token
+ * against the declared field or component type. For {@link #ofArrayElements},
+ * {@code arrayType} must denote a one-dimensional array, and {@code elementType}
+ * is checked against its component type.
  * <ul>
  * <li>For a primitive type, the token must denote that primitive type or its
- *     wrapper class. For example, an {@code int} field or an element of an
- *     {@code int[]} field accepts only {@code int.class} and {@code Integer.class}.</li>
+ *     wrapper class. For example, with {@code int[].class} as {@code arrayType},
+ *     {@code elementType} must be {@code int.class} or {@code Integer.class}.</li>
  * <li>For a reference type, the token must denote the declared type or one of its
  *     supertypes after erasure. For example, {@code List.class} can be used for a
  *     field of type {@code List<String>}. Array factories treat a primitive element
- *     token as its wrapper class and reject array class tokens and {@code void.class}.</li>
+ *     type token as its wrapper class.</li>
  * </ul>
+ * Array factories reject an array class or {@code void.class} as the element type token.
  * The caller must ensure that both computed and preexisting stored values, boxed
  * if primitive, can be used as {@code R}. The factory cannot check erased type arguments.
  * <p>
@@ -314,6 +315,11 @@ import static jdk.internal.invoke.LazyInitializersUtil.*;
  * The {@linkplain ##independent-indices matrix example} shows how to use two
  * indexed initializers when each needs its own index.
  * <p>
+ * A scalar initializer can also be followed by an {@link ArrayElements} descriptor.
+ * {@link OfScalar#andThen(ArrayElements)} binds the descriptor to the terminal
+ * field so the array and its elements can both be initialized lazily. See the
+ * {@linkplain ##lazy-array-storage lazily allocated array example}.
+ * <p>
  * Both stages receive the same invocation context and must accept its type.
  * Each stage checks the context only when it needs to compute.
  * A stage that accepts and ignores any context can use {@code Object} as its
@@ -325,8 +331,11 @@ import static jdk.internal.invoke.LazyInitializersUtil.*;
  * uninitialized location, it returns an empty {@code Optional} immediately.
  * In particular, an array index is checked only if the indexed stage is reached.
  * A composed {@code getOrCompute} computes any missing values in order. Each
- * stage publishes to its own location, which is also visible through the original
- * initializer. An exception from any stage propagates to the caller. Values
+ * stage publishes to its own location. For a bound {@link ArrayElements} descriptor,
+ * the scalar initializer can observe the installed array. The indexed initializer
+ * returned by {@link OfScalar#andThen(ArrayElements)} and any other initializer managing the same
+ * element can observe the installed element value.
+ * An exception from any stage propagates to the caller. Values
  * installed by earlier stages remain available to subsequent invocations.
  * <p>
  * The composed {@code getOrComputeSerialized} follows the
@@ -371,10 +380,15 @@ import static jdk.internal.invoke.LazyInitializersUtil.*;
  * An initializer does not retain a receiver passed to {@code get} or
  * {@code getOrCompute}, though it may retain objects captured by its computing function.
  * <p>
- * For an indexed initializer, the selected {@code final} array field must contain a non-null
- * array. The array reference itself may be read normally (including reading its
- * {@code length} value); all aliases of the array remain subject to
- * the element-access restrictions above.
+ * For an initializer created by an array-field factory, the selected {@code final}
+ * field must contain a non-null array. Clients may read the field and the array's
+ * {@code length} directly. For a field that reserves both the reference and the
+ * elements, use the scalar initializer to observe the reference. If the declared
+ * array type meets the {@linkplain OfScalar#andThen(ArrayElements) binding requirements},
+ * a bound indexed initializer can access the elements through that field.
+ * Every read or write of a managed element must go through an indexed initializer,
+ * including through an alias. For example, an array-field initializer for another
+ * {@code final} field that reserves only the elements can access the same array.
  *
  * <h2 id="encapsulating-lazy-initializers">Encapsulating lazy initializers</h2>
  * A class can encapsulate initializers to cache values in its own fields and arrays.
@@ -452,6 +466,7 @@ import static jdk.internal.invoke.LazyInitializersUtil.*;
  * In this example, each array element is initialized independently on first use:
  * {@snippet lang = java:
  * import java.lang.invoke.ReflectiveAccessOnly;
+ * import java.lang.invoke.ReflectiveAccessOnly.Scope;
  * import java.util.LazyInitializers;
  * import java.util.LazyInitializers.OfArray;
  *
@@ -465,7 +480,7 @@ import static jdk.internal.invoke.LazyInitializersUtil.*;
  *                     Void.class,         // No computation context
  *                     (_, i, _) -> "Value " + i); // Computing function
  *
- *     @ReflectiveAccessOnly(arrayElements = true)
+ *     @ReflectiveAccessOnly(Scope.ELEMENTS)
  *     private final String[] array = new String[16];
  *
  *     public String get(int index) {
@@ -477,7 +492,7 @@ import static jdk.internal.invoke.LazyInitializersUtil.*;
  * and {@code get} method in the context-free {@code ArrayCache} with these members.
  * The initializer represents primitive results as {@link Integer}:
  * {@snippet lang = java:
- * @ReflectiveAccessOnly(arrayElements = true)
+ * @ReflectiveAccessOnly(Scope.ELEMENTS)
  * private final int[] array = new int[16];
  *
  * private static final OfArray<ArrayCache, Void, Integer> ELEMENT =
@@ -524,39 +539,40 @@ import static jdk.internal.invoke.LazyInitializersUtil.*;
  * A subsequent {@code get(2, "Item ")} returns the same cached string.
  *
  * <h3 id="lazy-array-storage">Lazily allocating the array</h3>
- * To defer allocation of the array until an element is first requested, a
- * scalar initializer can install a holder for it. Compose that initializer with an
- * indexed initializer on the holder:
+ * A scalar initializer installs the backing array on demand. Binding an element
+ * descriptor to it produces an indexed initializer for the cache:
  * {@snippet lang = java:
  * import java.lang.invoke.ReflectiveAccessOnly;
+ * import java.lang.invoke.ReflectiveAccessOnly.Scope;
  * import java.util.LazyInitializers;
+ * import java.util.LazyInitializers.ArrayElements;
  * import java.util.LazyInitializers.OfArray;
  * import java.util.LazyInitializers.OfScalar;
  * import java.util.Objects;
  *
  * class LazyArrayCache {
  *
- *      private static final int SIZE = 16;
+ *     private static final int SIZE = 16;
  *
- *      // Idealy, this should be a value class
- *      private static final class Storage {
- *         @ReflectiveAccessOnly(arrayElements = true)
- *         private final String[] values = new String[SIZE];
- *     }
+ *     @ReflectiveAccessOnly(Scope.DECLARATION_AND_ELEMENTS)
+ *     private String[] values;
  *
- *     @ReflectiveAccessOnly
- *     private Storage storage;
+ *     private static final OfScalar<LazyArrayCache, Object, String[]> ARRAY =
+ *             LazyInitializers.ofField(
+ *                     LazyArrayCache.class, // Field owner
+ *                     String[].class,       // Field type
+ *                     "values",             // Field name
+ *                     Object.class,         // Optional context (ignored so Object.class)
+ *                     (_, _) -> new String[SIZE]); // Computing function (creates the array)
  *
- *     private static final OfScalar<LazyArrayCache, Object, Storage> STORAGE =
- *             LazyInitializers.ofField(LazyArrayCache.class, Storage.class,
- *                     "storage", Object.class, (_, _) -> new Storage());
+ *     private static final ArrayElements<String[], String, String> ELEMENTS =
+ *             LazyInitializers.ofArrayElements(
+ *                     String[].class,       // Array type (must match Field type)
+ *                     String.class,         // Element type
+ *                     String.class,         // Context type
+ *                     (i, prefix) -> prefix + i); // Computing function (for elements)
  *
- *     private static final OfArray<Storage, String, String> ELEMENT =
- *             LazyInitializers.ofArrayField(Storage.class, String.class,
- *                     "values", String.class, (_, i, prefix) -> prefix + i);
- *
- *     private static final OfArray<LazyArrayCache, String, String> VALUES =
- *             STORAGE.andThen(ELEMENT);
+ *     private static final OfArray<LazyArrayCache, String, String> VALUES = ARRAY.andThen(ELEMENTS);
  *
  *     String get(int index, String prefix) {
  *         // Reject an invalid index before allocating the backing array.
@@ -565,7 +581,7 @@ import static jdk.internal.invoke.LazyInitializersUtil.*;
  *     }
  * }
  * }
- * On a new cache, {@code get(2, "Page ")} allocates the holder and array, then
+ * On a new cache, {@code get(2, "Page ")} allocates the array, then
  * installs {@code "Page 2"} at index 2. The storage computer ignores the prefix.
  * Other indices remain uninitialized and can be computed with a different prefix.
  * Using the cache as the monitor prevents concurrent misses on that cache from
@@ -577,6 +593,7 @@ import static jdk.internal.invoke.LazyInitializersUtil.*;
  * second initializer.
  * {@snippet lang = java:
  * import java.lang.invoke.ReflectiveAccessOnly;
+ * import java.lang.invoke.ReflectiveAccessOnly.Scope;
  * import java.util.LazyInitializers;
  * import java.util.LazyInitializers.OfArray;
  * import java.util.Optional;
@@ -588,7 +605,7 @@ import static jdk.internal.invoke.LazyInitializersUtil.*;
  *     private static final class Row {
  *         private final int index;
  *
- *         @ReflectiveAccessOnly(arrayElements = true)
+ *         @ReflectiveAccessOnly(Scope.ELEMENTS)
  *         private final Cell[] cells = new Cell[8];
  *
  *         Row(int index) {
@@ -596,16 +613,24 @@ import static jdk.internal.invoke.LazyInitializersUtil.*;
  *         }
  *     }
  *
- *     @ReflectiveAccessOnly(arrayElements = true)
+ *     @ReflectiveAccessOnly(Scope.ELEMENTS)
  *     private final Row[] rows = new Row[4];
  *
  *     private static final OfArray<Matrix, Void, Row> ROWS =
- *             LazyInitializers.ofArrayField(Matrix.class, Row.class, "rows",
- *                     Void.class, (_, row, _) -> new Row(row));
+ *             LazyInitializers.ofArrayField(
+ *                     Matrix.class,                 // Field owner
+ *                     Row.class,                    // Field type
+ *                     "rows",                       // Field name
+ *                     Void.class,                   // Context type
+ *                     (_, row, _) -> new Row(row)); // Computing function
  *
  *     private static final OfArray<Row, Void, Cell> CELLS =
- *             LazyInitializers.ofArrayField(Row.class, Cell.class, "cells",
- *                     Void.class, (row, column, _) -> new Cell(row.index, column));
+ *             LazyInitializers.ofArrayField(
+ *                      Row.class,                   // Field owner
+ *                      Cell.class,                  // Field type
+ *                      "cells",                     // Field name
+ *                      Void.class,                  // Context type
+ *                      (row, column, _) -> new Cell(row.index, column)); // Computing function
  *
  *     Optional<Cell> get(int row, int column) {
  *         return ROWS.get(this, row).flatMap(r -> CELLS.get(r, column));
@@ -630,12 +655,13 @@ import static jdk.internal.invoke.LazyInitializersUtil.*;
  * receiver. This example also uses a null computation context:
  * {@snippet lang = java:
  * import java.lang.invoke.ReflectiveAccessOnly;
+ * import java.lang.invoke.ReflectiveAccessOnly.Scope;
  * import java.util.LazyInitializers;
  * import java.util.LazyInitializers.OfArray;
  *
  * class StaticArrayCache {
  *
- *     @ReflectiveAccessOnly(arrayElements = true)
+ *     @ReflectiveAccessOnly(Scope.ELEMENTS)
  *     private static final String[] VALUES = new String[16];
  *
  *     private static final OfArray<Void, Void, String> ELEMENT =
@@ -814,7 +840,7 @@ public final class LazyInitializers {
      * {@return a lazy initializer for a static field}
      * <p>
      * The field is selected by {@code owner} and {@code name}. It must be static,
-     * non-final, and annotated with {@link ReflectiveAccessOnly} in field mode.
+     * non-final, and annotated with {@link ReflectiveAccessOnly} to reserve the field.
      * The {@linkplain ##field-selection field selection and access rules} and
      * {@linkplain ##type-compatibility type compatibility rules} apply.
      * The returned initializer requires a null receiver.
@@ -842,27 +868,16 @@ public final class LazyInitializers {
             String name,
             Class<? super C> contextType,
             OfScalar.Computer<? super Void, ? super C, ? extends R> computingFunction) {
-
-        final Class<?> caller = Reflection.getCallerClass();
-        checkCaller(caller);
-        Objects.requireNonNull(owner);
-        Objects.requireNonNull(fieldType);
-        checkName(name);
-        checkContextType(contextType);
-        Objects.requireNonNull(computingFunction);
-        final Field field = findField(caller, owner, fieldType, name, true);
-        checkFieldFinalState(field, false);
-        checkFieldReflectiveAccessOnly(field);
-        checkFieldNotNullRestricted(field);
-        throw new UnsupportedOperationException();
+        return LazyInitializersImpl.ofStaticField(Reflection.getCallerClass(),
+                owner, fieldType, name, contextType, computingFunction);
     }
 
     /**
      * {@return a lazy initializer for an instance field}
      * <p>
      * The field is selected by {@code receiverType} and {@code name}. It must be
-     * non-static, non-final, and annotated with {@link ReflectiveAccessOnly} in field
-     * mode. The {@linkplain ##field-selection field selection and access rules} and
+     * non-static, non-final, and annotated with {@link ReflectiveAccessOnly} to reserve the field.
+     * The {@linkplain ##field-selection field selection and access rules} and
      * {@linkplain ##type-compatibility type compatibility rules} apply.
      * The returned initializer requires a non-null, compatible receiver.
      *
@@ -890,30 +905,8 @@ public final class LazyInitializers {
             String name,
             Class<? super C> contextType,
             OfScalar.Computer<? super T, ? super C, ? extends R> computingFunction) {
-
-        final Class<?> caller = Reflection.getCallerClass();
-        checkCaller(caller);
-        Objects.requireNonNull(receiverType);
-        Objects.requireNonNull(fieldType);
-        checkName(name);
-        checkContextType(contextType);
-        Objects.requireNonNull(computingFunction);
-        final Field field = findField(caller, receiverType, fieldType, name, false);
-        checkFieldFinalState(field, false);
-        checkFieldReflectiveAccessOnly(field);
-        checkFieldNotNullRestricted(field);
-        final Class<?> protectedReceiver = Modifier.isProtected(field.getModifiers())
-                && !VerifyAccess.isSamePackage(caller, field.getDeclaringClass())
-                ? caller : null;
-        if (field.getType() == int.class) {
-            return new IntFieldInitializer<>(field, receiverType, protectedReceiver,
-                    contextType, computingFunction);
-        }
-        if (field.getType().isPrimitive()) {
-            throw new UnsupportedOperationException("Unsupported field layout: " + field);
-        }
-        return new ReferenceFieldInitializer<>(field, receiverType, protectedReceiver,
-                contextType, computingFunction);
+        return LazyInitializersImpl.ofField(Reflection.getCallerClass(),
+                receiverType, fieldType, name, contextType, computingFunction);
     }
 
     /**
@@ -921,7 +914,7 @@ public final class LazyInitializers {
      * <p>
      * The field selected by {@code owner} and {@code name} must be static and
      * final, with a one-dimensional declared array type and the annotation
-     * {@code @ReflectiveAccessOnly(arrayElements = true)}.
+     * {@code @ReflectiveAccessOnly(Scope.ELEMENTS)}.
      * The {@linkplain ##field-selection field selection and access rules} and
      * {@linkplain ##type-compatibility type compatibility rules} apply.
      * The returned initializer requires a null receiver.
@@ -950,19 +943,8 @@ public final class LazyInitializers {
             String name,
             Class<? super C> contextType,
             OfArray.Computer<? super Void, ? super C, ? extends R> computingFunction) {
-
-        final Class<?> caller = Reflection.getCallerClass();
-        checkCaller(caller);
-        Objects.requireNonNull(owner);
-        Objects.requireNonNull(arrayComponentType);
-        checkName(name);
-        checkContextType(contextType);
-        Objects.requireNonNull(computingFunction);
-        final Field field = findField(caller, owner, Object.class, name, true);
-        checkFieldFinalState(field, true);
-        checkArrayTypes(caller, field.getType(), arrayComponentType);
-        checkArrayFieldReflectiveAccessOnly(field);
-        throw new UnsupportedOperationException();
+        return LazyInitializersImpl.ofStaticArrayField(Reflection.getCallerClass(),
+                owner, arrayComponentType, name, contextType, computingFunction);
     }
 
     /**
@@ -970,7 +952,7 @@ public final class LazyInitializers {
      * <p>
      * The field selected by {@code receiverType} and {@code name} must be
      * non-static and final, with a one-dimensional declared array type and the
-     * annotation {@code @ReflectiveAccessOnly(arrayElements = true)}.
+     * annotation {@code @ReflectiveAccessOnly(Scope.ELEMENTS)}.
      * The {@linkplain ##field-selection field selection and access
      * rules} and {@linkplain ##type-compatibility type compatibility rules} apply.
      * The returned initializer requires a non-null, compatible receiver.
@@ -1000,26 +982,66 @@ public final class LazyInitializers {
             String name,
             Class<? super C> contextType,
             OfArray.Computer<? super T, ? super C, ? extends R> computingFunction) {
+        return LazyInitializersImpl.ofArrayField(Reflection.getCallerClass(),
+                receiverType, arrayComponentType, name, contextType, computingFunction);
+    }
 
-        final Class<?> caller = Reflection.getCallerClass();
-        checkCaller(caller);
-        Objects.requireNonNull(receiverType);
-        Objects.requireNonNull(arrayComponentType);
-        checkName(name);
-        checkContextType(contextType);
-        Objects.requireNonNull(computingFunction);
-        final Field field = findField(caller, receiverType, Object.class, name, false);
-        checkFieldFinalState(field, true);
-        checkArrayTypes(caller, field.getType(), arrayComponentType);
-        checkArrayFieldReflectiveAccessOnly(field);
-        final Class<?> protectedReceiver = Modifier.isProtected(field.getModifiers())
-                && !VerifyAccess.isSamePackage(caller, field.getDeclaringClass())
-                ? caller : null;
-        if (field.getType().componentType().isPrimitive()) {
-            throw new UnsupportedOperationException("Unsupported array type: " + field);
-        }
-        return new ReferenceArrayInitializer<>(field, receiverType, protectedReceiver,
-                contextType, computingFunction);
+    /**
+     * {@return a description of how to initialize elements of a one-dimensional array}
+     * <p>
+     * Bind the descriptor to a scalar initializer with {@link OfScalar#andThen(ArrayElements)}.
+     * The computing function receives the index and context when an element needs
+     * initialization. Creating or binding the descriptor does not invoke the function.
+     *
+     * @param arrayType the array type, for example {@code int[].class}
+     * @param elementType the expected element result type, subject to the
+     *        {@linkplain ##type-compatibility type compatibility rules}
+     * @param contextType a reference type token for the context type or a supertype
+     * @param computer the element computing function
+     * @param <A> the array type
+     * @param <C> the invocation context type
+     * @param <E> the element result type, boxed for a primitive array
+     * @throws IllegalCallerException if there is no caller frame
+     * @throws IllegalArgumentException if {@code arrayType} does not denote a
+     *         one-dimensional array, the component or element type is inaccessible,
+     *         the element token is unsupported or incompatible, or the context type is primitive
+     * @throws NullPointerException if any argument is null
+     * @since 29
+     */
+    @CallerSensitive
+    public static <A, C, E> ArrayElements<A, C, E> ofArrayElements(
+            Class<A> arrayType, Class<? super E> elementType, Class<? super C> contextType,
+            ElementComputer<? super C, ? extends E> computer) {
+        return LazyInitializersImpl.ofArrayElements(Reflection.getCallerClass(),
+                arrayType, elementType, contextType, computer);
+    }
+
+    /**
+     * A description of an element computation that must be bound to managed
+     * array storage with {@link OfScalar#andThen(ArrayElements)} before it can be used.
+     *
+     * @param <A> the array type
+     * @param <C> the invocation context type
+     * @param <E> the element result type, boxed for a primitive array
+     * @since 29
+     */
+    public sealed interface ArrayElements<A, C, E> permits LazyInitializersImpl.ArrayElementsImpl {}
+
+    /**
+     * Computes a candidate for an element of a managed array.
+     * @param <C> the invocation context type
+     * @param <E> the element result type, boxed for a primitive array
+     * @since 29
+     */
+    @FunctionalInterface
+    public interface ElementComputer<C, E> {
+        /**
+         * {@return a non-default candidate value for the element}
+         * @param index the index of the selected element
+         * @param context the invocation context, possibly {@code null}. A descriptor
+         *        created with {@code Void.class} always supplies {@code null}.
+         */
+        E compute(int index, C context);
     }
 
     /**
@@ -1042,7 +1064,7 @@ public final class LazyInitializers {
      *        composed initializer, {@code R} may be a supertype of the final stage's result type.
      * @since 29
      */
-    public sealed interface OfScalar<T, C, R> permits ScalarImpl {
+    public sealed interface OfScalar<T, C, R> permits LazyInitializersImpl.ScalarImpl {
         /**
          * {@return an optional containing the observed non-default value, boxed if
          * primitive, or an empty optional if any stage observes the reserved default}
@@ -1134,16 +1156,7 @@ public final class LazyInitializers {
          * @since 29
          */
         default R getOrComputeSerialized(Object monitor, T receiver, C context) {
-            Optional<R> observed = get(receiver);
-            if (observed.isPresent()) {
-                return observed.get();
-            }
-
-            synchronized (monitor) {
-                // Rechecks the location before computing.
-                // Any successful candidate is published before unlocking.
-                return getOrCompute(receiver, context);
-            }
+            return LazyInitializersImpl.getOrComputeSerialized(this, monitor, receiver, context);
         }
 
         /**
@@ -1168,19 +1181,7 @@ public final class LazyInitializers {
          */
         default <D extends C, V> OfScalar<T, D, V> andThen(
                 OfScalar<? super R, ? super D, ? extends V> next) {
-            Objects.requireNonNull(next);
-            return new ScalarImpl<>() {
-                @Override
-                public Optional<V> get(T receiver) {
-                    return OfScalar.this.get(receiver).flatMap(next::get);
-                }
-
-                @Override
-                public V getOrCompute(T receiver, D context) {
-                    R intermediate = OfScalar.this.getOrCompute(receiver, context);
-                    return next.getOrCompute(intermediate, context);
-                }
-            };
+            return LazyInitializersImpl.andThen(this, next);
         }
 
         /**
@@ -1205,19 +1206,37 @@ public final class LazyInitializers {
          */
         default <D extends C, V> OfArray<T, D, V> andThen(
                 OfArray<? super R, ? super D, ? extends V> next) {
-            Objects.requireNonNull(next);
-            return new ArrayImpl<>() {
-                @Override
-                public Optional<V> get(T receiver, int index) {
-                    return OfScalar.this.get(receiver).flatMap(value -> next.get(value, index));
-                }
+            return LazyInitializersImpl.andThen(this, next);
+        }
 
-                @Override
-                public V getOrCompute(T receiver, int index, D context) {
-                    R intermediate = OfScalar.this.getOrCompute(receiver, context);
-                    return next.getOrCompute(intermediate, index, context);
-                }
-            };
+        /**
+         * {@return an indexed initializer that obtains its array from this initializer
+         * and initializes its elements as described by {@code elements}}
+         * The terminal field of this initializer must be annotated with
+         * {@code @ReflectiveAccessOnly(Scope.DECLARATION_AND_ELEMENTS)} and have a
+         * one-dimensional declared array type assignable to the descriptor's array type.
+         * Binding checks the field without reading it or initializing its declaring class.
+         * For example, an initializer for a {@code String[]} field can bind an
+         * {@code Object[]} descriptor. Each installed element must still be a {@code String}.
+         * <p>
+         * The returned initializer follows the {@linkplain LazyInitializers##composition
+         * composition rules}. Its {@code get} observes both stages and stops at an
+         * uninitialized location. Its {@code getOrCompute} first obtains the installed
+         * array and then obtains the element at the given index. Both stages receive
+         * the invocation context. The element computer receives only the index and context.
+         *
+         * @param elements the descriptor for the elements of the installed array
+         * @param <D> the invocation context type accepted by both stages
+         * @param <V> the result type of the composed initializer, which may be
+         *        a supertype of the descriptor's element result type
+         * @throws IllegalArgumentException if the terminal field does not meet the
+         *         ownership or declared type requirements
+         * @throws NullPointerException if {@code elements} is null
+         * @since 29
+         */
+        default <D extends C, V> OfArray<T, D, V> andThen(
+                ArrayElements<? super R, ? super D, ? extends V> elements) {
+            return LazyInitializersImpl.andThen(this, elements);
         }
 
         /**
@@ -1245,7 +1264,7 @@ public final class LazyInitializers {
 
     /**
      * An indexed initializer with an optional computation context.
-     * For an initializer returned by an array factory, the array referenced by the
+     * For an initializer returned by an array-field factory, the array referenced by the
      * selected field and the index identify the element location. A composed
      * initializer may select a field of the installed element. All normally returning calls to
      * {@link #getOrCompute(Object, int, Object)} selecting the same location return
@@ -1267,7 +1286,7 @@ public final class LazyInitializers {
      *        composed initializer, {@code R} may be a supertype of the final stage's result type.
      * @since 29
      */
-    public sealed interface OfArray<T, C, R> permits ArrayImpl {
+    public sealed interface OfArray<T, C, R> permits LazyInitializersImpl.ArrayImpl {
         /**
          * {@return an optional containing the observed non-default value, boxed
          * if primitive, or an empty optional if a read observes the default}
@@ -1313,7 +1332,7 @@ public final class LazyInitializers {
          * {@return the installed non-default value, boxed if primitive,
          * computing it if necessary}
          * <p>
-         * For an initializer returned by an array factory, the computing function
+         * For an initializer returned by an array-field factory, the computing function
          * receives the receiver, index, and context supplied to this invocation. The array and index
          * identify the storage location.
          * @param receiver the receiver for the first stage, or {@code null} if that
@@ -1381,16 +1400,7 @@ public final class LazyInitializers {
          * @since 29
          */
         default R getOrComputeSerialized(Object monitor, T receiver, int index, C context) {
-            Optional<R> observed = get(receiver, index);
-            if (observed.isPresent()) {
-                return observed.get();
-            }
-
-            synchronized (monitor) {
-                // Rechecks the location before computing.
-                // Any successful candidate is published before unlocking.
-                return getOrCompute(receiver, index, context);
-            }
+            return LazyInitializersImpl.getOrComputeSerialized(this, monitor, receiver, index, context);
         }
 
         /**
@@ -1415,19 +1425,7 @@ public final class LazyInitializers {
          */
         default <D extends C, V> OfArray<T, D, V> andThen(
                 OfScalar<? super R, ? super D, ? extends V> next) {
-            Objects.requireNonNull(next);
-            return new ArrayImpl<>() {
-                @Override
-                public Optional<V> get(T receiver, int index) {
-                    return OfArray.this.get(receiver, index).flatMap(next::get);
-                }
-
-                @Override
-                public V getOrCompute(T receiver, int index, D context) {
-                    R intermediate = OfArray.this.getOrCompute(receiver, index, context);
-                    return next.getOrCompute(intermediate, context);
-                }
-            };
+            return LazyInitializersImpl.andThen(this, next);
         }
 
         /**
@@ -1450,249 +1448,6 @@ public final class LazyInitializers {
              *        type always passes {@code null}.
              */
             R compute(T receiver, int index, C context);
-        }
-    }
-
-    // Package-private bases for direct and composed implementations.
-    non-sealed interface ScalarImpl<T, C, R> extends OfScalar<T, C, R> {}
-
-    non-sealed interface ArrayImpl<T, C, R> extends OfArray<T, C, R> {}
-
-    @TrustFinalFields
-    private abstract static class InstanceInitializer<T, C> {
-        static final Unsafe U = Unsafe.getUnsafe();
-        final long offset;
-        private final Class<? super T> receiverType;
-        private final Class<?> protectedReceiver;
-        final Class<? super C> contextType;
-
-        InstanceInitializer(Field field, Class<? super T> receiverType,
-                            Class<?> protectedReceiver, Class<? super C> contextType) {
-            this.offset = U.objectFieldOffset(field);
-            this.receiverType = receiverType;
-            this.protectedReceiver = protectedReceiver;
-            this.contextType = contextType;
-        }
-
-        final T checkedReceiver(T receiver) {
-            receiverType.cast(Objects.requireNonNull(receiver));
-            if (protectedReceiver != null) {
-                protectedReceiver.cast(receiver);
-            }
-            return receiver;
-        }
-    }
-
-    @TrustFinalFields
-    private abstract static class InstanceFieldInitializer<T, C, R> extends InstanceInitializer<T, C>
-            implements ScalarImpl<T, C, R> {
-        private final OfScalar.Computer<? super T, ? super C, ? extends R> computer;
-
-        InstanceFieldInitializer(Field field, Class<? super T> receiverType,
-                                 Class<?> protectedReceiver, Class<? super C> contextType,
-                                 OfScalar.Computer<? super T, ? super C, ? extends R> computer) {
-            super(field, receiverType, protectedReceiver, contextType);
-            this.computer = computer;
-        }
-
-        final R compute(T receiver, C context) {
-            contextType.cast(context);
-            return computer.compute(receiver, context);
-        }
-    }
-
-    private static final class IntFieldInitializer<T, C, R> extends InstanceFieldInitializer<T, C, R> {
-        IntFieldInitializer(Field field, Class<? super T> receiverType,
-                            Class<?> protectedReceiver, Class<? super C> contextType,
-                            OfScalar.Computer<? super T, ? super C, ? extends R> computer) {
-            super(field, receiverType, protectedReceiver, contextType, computer);
-        }
-
-        @Override
-        public Optional<R> get(T receiver) {
-            int value = U.getIntAcquire(checkedReceiver(receiver), offset);
-            return value == 0 ? Optional.empty() : Optional.of(box(value));
-        }
-
-        @Override
-        @ForceInline
-        public R getOrCompute(T receiver, C context) {
-            int value = U.getIntAcquire(checkedReceiver(receiver), offset);
-            return box(value == 0 ? computeAndInstall(receiver, context) : value);
-        }
-
-        private int computeAndInstall(T receiver, C context) {
-            int candidate = (Integer) compute(receiver, context);
-            if (candidate == 0) {
-                throw new IllegalArgumentException("Cannot install zero in an int field");
-            }
-            if (U.compareAndExchangeIntRelease(receiver, offset, 0, candidate) == 0) {
-                return candidate;
-            }
-            // Acquire the winning installation before returning it.
-            return U.getIntAcquire(receiver, offset);
-        }
-
-        @SuppressWarnings("unchecked") // The factory accepts only int.class or Integer.class here.
-        private R box(int value) {
-            return (R) Integer.valueOf(value);
-        }
-    }
-
-    @TrustFinalFields
-    private static final class ReferenceFieldInitializer<T, C, R> extends InstanceFieldInitializer<T, C, R> {
-        private final Class<?> storageType;
-        private final int layout;
-        private final Object flatPublicationLock;
-
-        ReferenceFieldInitializer(Field field, Class<? super T> receiverType,
-                                  Class<?> protectedReceiver, Class<? super C> contextType,
-                                  OfScalar.Computer<? super T, ? super C, ? extends R> computer) {
-            super(field, receiverType, protectedReceiver, contextType, computer);
-            this.storageType = field.getType();
-            this.layout = U.fieldLayout(field);
-            this.flatPublicationLock = layout == Unsafe.NON_FLAT_LAYOUT ? null
-                    : FlatPublicationLocks.BY_CLASS.get(field.getDeclaringClass());
-        }
-
-        @Override
-        public Optional<R> get(T receiver) {
-            return Optional.ofNullable(readValue(checkedReceiver(receiver)));
-        }
-
-        @Override
-        @ForceInline
-        public R getOrCompute(T receiver, C context) {
-            R observed = readValue(checkedReceiver(receiver));
-            if (observed != null) {
-                return observed;
-            }
-            return computeAndInstall(receiver, context);
-        }
-
-        private R computeAndInstall(T receiver, C context) {
-            R candidate = compute(receiver, context);
-            if (candidate == null) {
-                throw new IllegalArgumentException("Cannot install null in a reference field");
-            }
-            storageType.cast(candidate);
-            if (layout != Unsafe.NON_FLAT_LAYOUT) {
-                // Multiple initializers can select this field. Coordinate just the
-                // installation, leaving the user's computation outside the lock.
-                synchronized (flatPublicationLock) {
-                    R winner = readValue(receiver);
-                    if (winner != null) {
-                        return winner;
-                    }
-                    U.putFlatValueRelease(receiver, offset, layout, storageType, candidate);
-                    return candidate;
-                }
-            }
-            if (U.compareAndExchangeReferenceRelease(receiver, offset, null, candidate) == null) {
-                return candidate;
-            }
-            // The release exchange's witness has only plain-read effects.
-            return readValue(receiver);
-        }
-
-        @SuppressWarnings("unchecked") // The caller guarantees that installed values are usable as R.
-        private R readValue(T receiver) {
-            // A mutable nullable flat field supports atomic reads of the whole value.
-            return (R) (layout == Unsafe.NON_FLAT_LAYOUT
-                    ? U.getReferenceAcquire(receiver, offset)
-                    : U.getFlatValueAcquire(receiver, offset, layout, storageType));
-        }
-    }
-
-    private static final class FlatPublicationLocks {
-        static final ClassValue<Object> BY_CLASS = new ClassValue<>() {
-            @Override
-            protected Object computeValue(Class<?> type) {
-                return new Object();
-            }
-        };
-    }
-
-    @TrustFinalFields
-    private static final class ReferenceArrayInitializer<T, C, R> extends InstanceInitializer<T, C>
-            implements ArrayImpl<T, C, R> {
-        private final OfArray.Computer<? super T, ? super C, ? extends R> computer;
-
-        ReferenceArrayInitializer(Field field, Class<? super T> receiverType,
-                                  Class<?> protectedReceiver, Class<? super C> contextType,
-                                  OfArray.Computer<? super T, ? super C, ? extends R> computer) {
-            super(field, receiverType, protectedReceiver, contextType);
-            this.computer = computer;
-        }
-
-        @Override
-        public Optional<R> get(T receiver, int index) {
-            Object[] array = checkedArray(receiver, index);
-            return Optional.ofNullable(read(array, index));
-        }
-
-        @Override
-        @ForceInline
-        public R getOrCompute(T receiver, int index, C context) {
-            Object[] array = checkedArray(receiver, index);
-            R observed = read(array, index);
-            if (observed != null) {
-                return observed;
-            }
-            return computeAndInstall(receiver, index, context, array);
-        }
-
-        private R computeAndInstall(T receiver, int index, C context, Object[] array) {
-            contextType.cast(context);
-            R candidate = computer.compute(receiver, index, context);
-            if (candidate == null) {
-                throw new IllegalArgumentException("Cannot install null in a reference array");
-            }
-            Class<?> componentType = array.getClass().componentType();
-            if (!componentType.isInstance(candidate)) {
-                throw new ArrayStoreException(candidate.getClass().getTypeName());
-            }
-            if (ValueClass.isFlatArray(array)) {
-                // Initializers for different fields can alias the same array.
-                synchronized (FlatPublicationLocks.BY_CLASS.get(array.getClass())) {
-                    R winner = read(array, index);
-                    if (winner != null) {
-                        return winner;
-                    }
-                    U.putFlatValueRelease(array, flatOffset(array, index), U.arrayLayout(array), componentType, candidate);
-                    return candidate;
-                }
-            }
-            if (U.compareAndExchangeReferenceRelease(array, referenceOffset(index), null, candidate) == null) {
-                return candidate;
-            }
-            return read(array, index);
-        }
-
-        private Object[] checkedArray(T receiver, int index) {
-            Object[] array = (Object[]) U.getReference(checkedReceiver(receiver), offset);
-            Objects.checkIndex(index, array.length);
-            if (ValueClass.isNullRestrictedArray(array)) {
-                throw new IllegalArgumentException("Array elements must be nullable");
-            }
-            return array;
-        }
-
-        private static long referenceOffset(int index) {
-            return Unsafe.ARRAY_OBJECT_BASE_OFFSET + (long) index * Unsafe.ARRAY_OBJECT_INDEX_SCALE;
-        }
-
-        private static long flatOffset(Object[] array, int index) {
-            return U.arrayInstanceBaseOffset(array) + (long) index * U.arrayInstanceIndexScale(array);
-        }
-
-        @SuppressWarnings("unchecked") // The caller guarantees that installed values are usable as R.
-        private R read(Object[] array, int index) {
-            if (ValueClass.isFlatArray(array)) {
-                return (R) U.getFlatValueAcquire(array, flatOffset(array, index),
-                        U.arrayLayout(array), array.getClass().componentType());
-            }
-            return (R) U.getReferenceAcquire(array, referenceOffset(index));
         }
     }
 }

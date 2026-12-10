@@ -1,0 +1,30 @@
+ReflectiveAccessOnlyLint.java:23:9: compiler.warn.reflective.access.only.member: Members, value
+ReflectiveAccessOnlyLint.java:24:10: compiler.warn.reflective.access.only.member: Members, value
+ReflectiveAccessOnlyLint.java:25:29: compiler.warn.reflective.access.only.element: Members, rows
+ReflectiveAccessOnlyLint.java:26:15: compiler.warn.reflective.access.only.element: Members, rows
+ReflectiveAccessOnlyLint.java:27:29: compiler.warn.reflective.access.only.element: Members, rows
+ReflectiveAccessOnlyLint.java:29:10: compiler.warn.reflective.access.only.member: Members, both
+ReflectiveAccessOnlyLint.java:29:15: compiler.warn.reflective.access.only.element: Members, both
+ReflectiveAccessOnlyLint.java:30:16: compiler.warn.reflective.access.only.member: Members, value
+ReflectiveAccessOnlyLint.java:34:13: compiler.warn.reflective.access.only.member: Members.Base, restrictedCall()
+ReflectiveAccessOnlyLint.java:37:16: compiler.warn.reflective.access.only.member: Members.Derived, openCall()
+ReflectiveAccessOnlyLint.java:38:26: compiler.warn.reflective.access.only.member: Members.Base, restrictedCall()
+ReflectiveAccessOnlyLint.java:41:26: compiler.warn.reflective.access.only.member: Members.Derived, openCall()
+ReflectiveAccessOnlyLint.java:43:61: compiler.warn.reflective.access.only.element: Members.Base, restrictedElements()
+ReflectiveAccessOnlyLint.java:46:31: compiler.warn.reflective.access.only.element: Members.Derived, openElements()
+ReflectiveAccessOnlyLint.java:52:27: compiler.warn.reflective.access.only.member: Members.Implicit, value()
+ReflectiveAccessOnlyLint.java:53:29: compiler.warn.reflective.access.only.member: Members.Implicit, value()
+ReflectiveAccessOnlyLint.java:55:28: compiler.warn.reflective.access.only.element: Members.Implicit, elements()
+ReflectiveAccessOnlyLint.java:56:17: compiler.warn.reflective.access.only.member: Members.Implicit, both()
+ReflectiveAccessOnlyLint.java:56:24: compiler.warn.reflective.access.only.element: Members.Implicit, both()
+ReflectiveAccessOnlyLint.java:57:34: compiler.warn.reflective.access.only.member: Members.Implicit, both()
+ReflectiveAccessOnlyLint.java:59:30: compiler.warn.reflective.access.only.element: Members.Explicit, restricted()
+ReflectiveAccessOnlyLint.java:63:37: compiler.warn.reflective.access.only.member: ReflectiveAccessOnlyLint.Declared, value
+ReflectiveAccessOnlyLint.java:78:20: compiler.warn.reflective.access.only.member: ReflectiveAccessOnlyLint.Constants, CODE
+ReflectiveAccessOnlyLint.java:83:34: compiler.warn.reflective.access.only.member: ReflectiveAccessOnlyLint.Constants, CODE
+ReflectiveAccessOnlyLint.java:91:45: compiler.warn.reflective.access.only.member: ReflectiveAccessOnlyLint.Constants, CODE
+ReflectiveAccessOnlyLint.java:92:44: compiler.warn.reflective.access.only.member: ReflectiveAccessOnlyLint.Constants, CODE
+ReflectiveAccessOnlyLint.java:101:18: compiler.warn.reflective.access.only.member: ReflectiveAccessOnlyLint.Direction, FORWARD
+- compiler.err.warnings.and.werror
+1 error
+27 warnings

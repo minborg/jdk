@@ -23,18 +23,19 @@
  * questions.
  */
 
-package jdk.internal.invoke;
+package jdk.internal.util.lazy;
 
 import java.lang.invoke.MethodHandles;
 import java.lang.invoke.ReflectiveAccessOnly;
+import java.lang.invoke.ReflectiveAccessOnly.Scope;
 import java.lang.reflect.Field;
 import java.lang.reflect.Modifier;
 import jdk.internal.value.ValueClass;
 import sun.invoke.util.VerifyAccess;
 import sun.invoke.util.Wrapper;
 
-/** Helpers for stable accessor factories. */
-public final class LazyInitializersUtil {
+/** Field selection, ownership, and type checks for lazy initializer factories. */
+final class LazyInitializersUtil {
 
     private static final int CALLER_ACCESS_MODES = MethodHandles.Lookup.PUBLIC
             | MethodHandles.Lookup.PRIVATE | MethodHandles.Lookup.PROTECTED
@@ -42,27 +43,27 @@ public final class LazyInitializersUtil {
 
     private LazyInitializersUtil() {}
 
-    public static void checkName(String name) {
+    static void checkName(String name) {
         // Implicit null checking
         if (name.isEmpty() || name.indexOf('.') >= 0) {
             throw new IllegalArgumentException("Expected a simple field name: " + name);
         }
     }
 
-    public static void checkCaller(Class<?> caller) {
+    static void checkCaller(Class<?> caller) {
         if (caller == null) {
             throw new IllegalCallerException("No caller frame");
         }
     }
 
-    public static void checkContextType(Class<?> contextType) {
+    static void checkContextType(Class<?> contextType) {
         // Implicit null checking
         if (contextType.isPrimitive()) {
             throw new IllegalArgumentException("Expected a reference context type: " + contextType);
         }
     }
 
-    public static void checkArrayTypes(Class<?> caller, Class<?> arrayType,
+    static void checkArrayTypes(Class<?> caller, Class<?> arrayType,
                                        Class<?> arrayComponentType) {
         if (!arrayType.isArray() || arrayType.getComponentType().isArray()) {
             throw new IllegalArgumentException("Unsupported array type: " + arrayType);
@@ -87,31 +88,36 @@ public final class LazyInitializersUtil {
         return token.isAssignableFrom(declaredType);
     }
 
-    public static void checkFieldFinalState(Field field, boolean isFinal) {
+    static void checkFieldFinalState(Field field, boolean isFinal) {
         if (Modifier.isFinal(field.getModifiers()) != isFinal) {
             throw new IllegalArgumentException("Field " + field.getName() + " is " + (isFinal ? "not " : "") + "final");
         }
     }
 
-    public static void checkFieldNotNullRestricted(Field field) {
+    static void checkFieldNotNullRestricted(Field field) {
         if (ValueClass.isNullRestrictedField(field)) {
             throw new IllegalArgumentException("Field " + field.getName() + " is null-restricted");
         }
     }
 
-    public static void checkFieldReflectiveAccessOnly(Field field) {
+    /** Checks scalar ownership and returns whether the declaration also reserves the array elements. */
+    static boolean checkFieldReflectiveAccessOnly(Field field) {
         ReflectiveAccessOnly annotation = field.getDeclaredAnnotation(ReflectiveAccessOnly.class);
-        if (annotation == null || annotation.arrayElements()) {
-            throw new IllegalArgumentException("Field " + field.getName()
-                    + " must be annotated with @ReflectiveAccessOnly in field mode");
+        if (annotation == null || annotation.value() == Scope.ELEMENTS) {
+            throw new IllegalArgumentException("@ReflectiveAccessOnly must reserve the field " + field.getName());
         }
+        boolean reservesElements = annotation.value() == Scope.DECLARATION_AND_ELEMENTS;
+        if (reservesElements && !field.getType().isArray()) {
+            throw new IllegalArgumentException("Expected an array field: " + field);
+        }
+        return reservesElements;
     }
 
-    public static void checkArrayFieldReflectiveAccessOnly(Field field) {
+    static void checkArrayFieldReflectiveAccessOnly(Field field) {
         ReflectiveAccessOnly annotation = field.getDeclaredAnnotation(ReflectiveAccessOnly.class);
-        if (annotation == null || !annotation.arrayElements()) {
+        if (annotation == null || annotation.value() != Scope.ELEMENTS) {
             throw new IllegalArgumentException("Field " + field.getName()
-                    + " must be annotated with @ReflectiveAccessOnly(arrayElements = true)");
+                    + " must be annotated with @ReflectiveAccessOnly(Scope.ELEMENTS)");
         }
     }
 
@@ -122,7 +128,7 @@ public final class LazyInitializersUtil {
         }
     }
 
-    public static Field findField(Class<?> caller,
+    static Field findField(Class<?> caller,
                                   Class<?> owner,
                                   Class<?> fieldType,
                                   String name,

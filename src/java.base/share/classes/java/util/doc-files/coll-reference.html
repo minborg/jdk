@@ -282,15 +282,31 @@ and map entries is unspecified.</li>
 <li id="lazy-collections-computation"><strong>Computation and thread
 safety</strong> - Under every <a href="../Lazy.html#policies">policy</a>,
 the collection computes and caches results on demand, independently for each
-list index, map key, or set membership candidate. Each installed value or
+list index, map key, or set membership candidate. When a lookup triggers computation
+for a map or set, the computing function receives the stored key or candidate
+that equals the lookup object. Each installed value or
 recorded failure remains cached for the lifetime of the collection. The collection
 and any view that accesses the same result share that outcome. With
+<a href="../Lazy.Policy.Concurrency.html#SERIALIZED"><code>Concurrency.SERIALIZED</code></a>,
+requesting a result that the same thread is already computing, even through a view,
+throws <a href="../../lang/IllegalStateException.html"><code>IllegalStateException</code></a>.
+Other concurrency policies leave recursive access unchecked. With
 <a href="../Lazy.Policy.Concurrency.html#CONFINED"><code>Concurrency.CONFINED</code></a>,
 the thread that calls the factory owns the collection and all its views.
 Access from any other thread throws
 <a href="../../lang/WrongThreadException.html"><code>WrongThreadException</code></a>,
 even when reading a cached result or querying the size. The same rule applies to
 access through iterators, spliterators, and map entries backed by the collection.
+With <a href="../Lazy.Policy.Concurrency.html#UNCOORDINATED"><code>Concurrency.UNCOORDINATED</code></a>,
+any thread may access the collection. The caller must ensure that only one
+thread at a time accesses the collection or any of its views, iterators,
+spliterators, or entries. On each handoff, the caller must ensure that
+construction of the collection and all preceding accesses happen-before the
+receiving thread's accesses. This applies even to cached results and to
+accesses that select different inputs. For example, the creating thread can publish
+the collection under an external lock that all threads then use to obtain and
+access the collection and its views. The behavior is unspecified if the caller
+fails to ensure exclusive access or the required happens-before ordering.
 See <a href="../Lazy.html#thread-safety">Thread safety and memory effects</a>
 for coordination, publication, and interruption, and the rules for
 <a href="../Lazy.html#recursion">recursive access</a> and

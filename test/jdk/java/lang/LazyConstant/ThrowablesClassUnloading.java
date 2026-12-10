@@ -24,6 +24,7 @@
 /*
  * @test
  * @summary LazyCollections should not retain throwable classes after failed computation
+ * @enablePreview
  * @modules java.base/java.lang.ref:open
  * @library /test/lib
  * @build jdk.test.whitebox.WhiteBox
@@ -35,7 +36,7 @@
  *      -Xbootclasspath/a:.
  *      -XX:+UnlockDiagnosticVMOptions
  *      -XX:+WhiteBoxAPI
- *      --add-opens java.base/java.util=ALL-UNNAMED ThrowablesClassUnloading
+ *      ThrowablesClassUnloading
  */
 
 import jdk.test.lib.Utils;
@@ -43,11 +44,11 @@ import jdk.test.whitebox.WhiteBox;
 
 import java.io.ByteArrayOutputStream;
 import java.lang.ref.WeakReference;
-import java.lang.reflect.Method;
 import java.net.URL;
 import java.net.URLClassLoader;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.Lazy;
 import java.util.List;
 import java.util.NoSuchElementException;
 import java.util.function.BooleanSupplier;
@@ -105,7 +106,7 @@ public class ThrowablesClassUnloading {
         IntFunction<String> function =
                 (IntFunction<String>) functionClass.getConstructor().newInstance();
 
-        List<?> list = createLazyList(function);
+        List<?> list = Lazy.ofList(1, function);
         assertLazyAccessFails(list, THROWABLE_NAME);
 
         function = null;
@@ -136,13 +137,6 @@ public class ThrowablesClassUnloading {
         if (exitCode != 0) {
             throw new AssertionError("Compilation failed: " + output);
         }
-    }
-
-    private static List<?> createLazyList(IntFunction<String> function) throws Exception {
-        Class<?> lazyCollections = Class.forName("java.util.LazyCollections");
-        Method ofLazyList = lazyCollections.getDeclaredMethod("ofLazyList", int.class, IntFunction.class);
-        ofLazyList.setAccessible(true);
-        return (List<?>) ofLazyList.invoke(null, 1, function);
     }
 
     private static void assertLazyAccessFails(List<?> list, String throwableName) {

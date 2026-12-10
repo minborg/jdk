@@ -33,8 +33,8 @@ import java.util.function.Supplier;
 import jdk.internal.foreign.Utils;
 import jdk.internal.javac.PreviewFeature;
 import jdk.internal.lang.LazyConstantImpl;
-import jdk.internal.util.CustomPolicy;
-import jdk.internal.util.StandardPolicies;
+import jdk.internal.util.lazy.CustomPolicy;
+import jdk.internal.util.lazy.StandardPolicies;
 
 /**
  * Factory methods for lazy suppliers and lazy unmodifiable collections.
@@ -55,47 +55,62 @@ import jdk.internal.util.StandardPolicies;
  * For access to caller-owned fields and array elements, use {@link LazyInitializers}.
  *
  * <h2 id="policies">Computation policies</h2>
- * A policy selects how threads coordinate computation, how failures are handled,
- * and how the computing thread handles recursive access to the same result.
+ * A policy selects how threads coordinate computation and how failures are handled.
  * <table class="striped">
  * <caption>Predefined computation policies</caption>
  * <thead>
  * <tr><th scope="col">Policy</th><th scope="col">Concurrency</th>
- *     <th scope="col">Failure</th><th scope="col">Recursion</th></tr>
+ *     <th scope="col">Failure</th></tr>
  * </thead>
  * <tbody>
  * <tr><th scope="row">{@link Policy#atMostOnce()}</th><td>{@link Policy.Concurrency#SERIALIZED SERIALIZED}</td>
- *     <td>{@link Policy.Failure#STICKY STICKY}</td><td>{@link Policy.Recursion#DETECT DETECT}</td></tr>
+ *     <td>{@link Policy.Failure#STICKY STICKY}</td></tr>
  * <tr><th scope="row">{@link Policy#raceToPublish()}</th><td>{@link Policy.Concurrency#PUBLISH PUBLISH}</td>
- *     <td>{@link Policy.Failure#RETRY RETRY}</td><td>{@link Policy.Recursion#UNCHECKED UNCHECKED}</td></tr>
+ *     <td>{@link Policy.Failure#RETRY RETRY}</td></tr>
  * </tbody>
  * </table>
  * Other combinations can be selected with
- * {@link Policy#of(Policy.Concurrency, Policy.Failure, Policy.Recursion) Policy.of}.
- * For example, {@code Policy.of(Policy.Concurrency.SERIALIZED, Policy.Failure.RETRY,
- * Policy.Recursion.DETECT)} serializes computations and permits retry after failure.
+ * {@link Policy#of(Policy.Concurrency, Policy.Failure) Policy.of}.
+ * For example, {@code Policy.of(Policy.Concurrency.SERIALIZED, Policy.Failure.RETRY)}
+ * serializes computations and permits retry after failure.
  *
  * <h2 id="thread-safety">Thread safety and memory effects</h2>
  * The computing function runs on the thread accessing the result.
  * <ul>
+ * <li>With {@link Policy.Concurrency#UNCOORDINATED}, any thread may access the
+ *     supplier or collection. The caller must ensure that only one thread accesses
+ *     it at a time. When handing it to another thread, the caller must ensure that
+ *     its construction and all preceding accesses happen-before the new thread's
+ *     accesses ({@jls 17.4.5}). This applies to the whole collection, including
+ *     its views and traversal, even on cache hits or when accessing different
+ *     results. For example, the creating thread can publish the instance under an
+ *     external lock that all threads then use to obtain and access the instance.
+ *     Alternatively, the creating thread can finish using the instance before
+ *     starting the thread that takes it over. The behavior is unspecified if the
+ *     caller fails to ensure exclusive access or the required happens-before ordering.</li>
  * <li>With {@link Policy.Concurrency#CONFINED}, the thread that calls the factory
  *     owns the returned supplier or collection for its lifetime. Access from any
  *     other thread throws {@link WrongThreadException}, even when no computation
  *     is required. All views of a confined collection share its owner.</li>
- * <li>With {@link Policy.Concurrency#SERIALIZED}, at most one thread computes a given
- *     result at a time. Competing threads wait through computation and installation,
- *     then use the installed value or recorded failure. If the result is still
- *     uninitialized, a waiting access may attempt the computation.</li>
  * <li>With {@link Policy.Concurrency#PUBLISH}, multiple threads may compute candidates
  *     for the same result. Installation is atomic. The computing function must
  *     tolerate repeated and concurrent execution and discarded candidates.</li>
+ * <li>With {@link Policy.Concurrency#SERIALIZED}, at most one invocation of the
+ *     computing function is active for a given result at a time.
+ *     Competing threads wait through computation and installation,
+ *     then use the installed value or recorded failure. If the result is still
+ *     uninitialized, a waiting access may attempt the computation.</li>
  * </ul>
  * With {@code SERIALIZED} or {@code PUBLISH}, computations for different collection
  * inputs may proceed concurrently. The computing function must support such calls
  * when the collection is accessed concurrently.
  * <p>
- * With {@code SERIALIZED} or {@code PUBLISH}, publication of an installed value has the
- * {@linkplain LazyInitializers##memory-effects memory effects described by LazyInitializers}.
+ * With {@code SERIALIZED} or {@code PUBLISH}, an installed value or a recorded
+ * failure is published with release effects and observed with acquire effects.
+ * Actions in the publishing thread before it installs the outcome
+ * {@linkplain java.util.concurrent##MemoryVisibility happen-before} actions in
+ * another thread following an access that observes that outcome. This includes
+ * an access that throws {@link NoSuchElementException} upon observing a recorded failure.
  * These guarantees apply separately to each result and do not impose a total order
  * on accesses to different results. Losing an installation race does not itself
  * publish the actions of the losing computation. Publishing a reference does not
@@ -118,11 +133,10 @@ import jdk.internal.util.StandardPolicies;
  * its value or a record of the unchecked exception (a runtime exception or an error)
  * that caused it to fail.
  * The first outcome installed for a result is final. This rule applies both when
- * threads race under {@link Policy.Concurrency#PUBLISH} and when
- * {@link Policy.Recursion#UNCHECKED} allows a reentrant computation on the same
- * thread to install an outcome before the outer computation completes.
+ * threads race under {@link Policy.Concurrency#PUBLISH} and when a reentrant
+ * computation installs an outcome before the outer computation completes.
  * <p>
- * If a value is installed, an access uses the installed value for that result,
+ * With {@code STICKY}, if a value is installed, an access uses that value for the result,
  * even if its own computation failed or produced a different value.
  * The access that records a failure throws
  * {@link NoSuchElementException} with the original exception as its cause. Every
@@ -136,14 +150,21 @@ import jdk.internal.util.StandardPolicies;
  * access still fails if another computation installs a value for the same result.
  * An access whose computation succeeds uses the installed value for that result.
  * While the result remains uninitialized, another access may retry.
+ * <p>
+ * For a supplier, list, or map, the computing function can return a value
+ * representing either a successful result or a failure with a domain-specific
+ * message. Returning such a failure value completes the computation normally,
+ * so it can be cached even with {@link Policy.Failure#RETRY}.
  *
  * <h2 id="recursion">Recursive access</h2>
- * With {@link Policy.Recursion#DETECT}, if a thread attempts to reenter computation
- * of a result it is already computing, the recursive access throws
- * {@link IllegalStateException}. The computing function can catch the exception
- * and return a value. If the exception escapes, the selected failure policy applies.
- * With {@link Policy.Recursion#UNCHECKED}, recursive access to an uninitialized
- * result may recurse without bound.
+ * With {@link Policy.Concurrency#SERIALIZED}, if the computing thread directly
+ * or indirectly requests a result it is already computing, the recursive access
+ * throws {@link IllegalStateException}. For example, a list element may depend on
+ * another element, but accessing the original element again, even through a view,
+ * throws the exception. The computing function can catch the exception and return
+ * a value. If it escapes, the selected failure policy applies.
+ * With all other concurrency policies, recursive access is unchecked and may
+ * recurse without bound.
  *
  * <h2 id="dependencies">Dependencies</h2>
  * A computing function can depend on other lazy suppliers or collections, or return
@@ -178,32 +199,48 @@ public final class Lazy {
     private Lazy() { }
 
     /**
-     * An immutable policy governing concurrent access to a supplier or collection, and failure
-     * handling and recursive access for each independently cached result.
+     * An immutable policy governing concurrent access to a supplier or collection
+     * and failure handling for each independently cached result.
      * Use one of the {@linkplain Lazy##policies predefined policies} or select
-     * the three settings individually with
-     * {@link #of(Concurrency, Failure, Recursion)}. The same policy can be
-     * passed to multiple lazy supplier and collection factories.
+     * the settings individually with {@link #of(Concurrency, Failure)}. The same policy
+     * can be passed to multiple lazy supplier and collection factories.
      *
      * @since 29
      */
     public sealed interface Policy permits CustomPolicy {
         /**
          * How access to a lazy supplier or collection is coordinated.
-         * See {@linkplain Lazy##thread-safety Thread safety and memory effects}.
+         * See {@linkplain Lazy##thread-safety Thread safety and memory effects}
+         * and {@linkplain Lazy##recursion Recursive access}.
          * @since 29
          */
         enum Concurrency {
+
+            /**
+             * Any thread may access the supplier or collection, including its views.
+             * The caller must ensure exclusive access. On each handoff, construction
+             * and all preceding accesses must happen-before the receiving thread's accesses.
+             * The behavior is unspecified if the caller fails to ensure exclusive access
+             * or the required happens-before ordering.
+             */
+            UNCOORDINATED,
+
             /**
              * Only the thread that creates the supplier or collection may access
              * it. Access by any other thread throws {@link WrongThreadException}.
              * This also applies to all views of a confined collection.
              */
             CONFINED,
+
             /** Computations may race to install an outcome for the same result. */
             PUBLISH,
-            /** At most one thread computes a given result at a time. */
-            SERIALIZED
+
+            /**
+             * At most one invocation of the computing function is active per result.
+             * Reentry by the computing thread for the same result throws
+             * {@link IllegalStateException}.
+             */
+            SERIALIZED,
         }
 
         /**
@@ -220,27 +257,14 @@ public final class Lazy {
         }
 
         /**
-         * How the computing thread handles recursive access to the same result.
-         * See {@linkplain Lazy##recursion Recursive access}.
-         * @since 29
-         */
-        enum Recursion {
-            /** Recursive access is unchecked and may recurse without bound. */
-            UNCHECKED,
-            /** Reentering computation of the same result on the same thread throws {@link IllegalStateException}. */
-            DETECT
-        }
-
-        /**
          * {@return a policy with the specified settings}
          *
          * @param concurrency the concurrency policy for the supplier or collection
          * @param failure how computation failures are handled
-         * @param recursion how recursive access to the same result is handled
          * @throws NullPointerException if any argument is null
          */
-        static Policy of(Concurrency concurrency, Failure failure, Recursion recursion) {
-            return CustomPolicy.of(concurrency, failure, recursion);
+        static Policy of(Concurrency concurrency, Failure failure) {
+            return CustomPolicy.of(concurrency, failure);
         }
 
         /**
@@ -318,7 +342,7 @@ public final class Lazy {
         if (policy == Policy.atMostOnce()) {
             return LazyConstantImpl.ofLazy(computingFunction);
         }
-        var result = LazyCollections.ofStickyList((CustomPolicy) policy, 1, _ -> computingFunction.get());
+        var result = LazyCollections.ofLazyList((CustomPolicy) policy, 1, _ -> computingFunction.get());
         return () -> result.get(0);
     }
 
@@ -390,10 +414,7 @@ public final class Lazy {
         Objects.requireNonNull(policy);
         Utils.checkNonNegativeArgument(size, "size");
         Objects.requireNonNull(computingFunction);
-        if (policy == Policy.atMostOnce()) {
-            return LazyCollections.ofLazyList(size, computingFunction);
-        }
-        return LazyCollections.ofStickyList((CustomPolicy) policy, size, computingFunction);
+        return LazyCollections.ofLazyList((CustomPolicy) policy, size, computingFunction);
     }
 
     /**
@@ -419,7 +440,9 @@ public final class Lazy {
      * The returned map is {@linkplain Collection##unmodifiable unmodifiable}.
      * Under every {@linkplain ##policies policy}, the map computes and caches
      * a non-null value independently for each key. Accessing a value, for example
-     * through {@link Map#get(Object)}, computes it if necessary.
+     * through {@link Map#get(Object)}, computes it if necessary. The computing function
+     * receives the key stored at construction, even when a distinct but equal
+     * object is used for lookup.
      * With {@link Policy.Concurrency#CONFINED}, only the thread that calls this
      * factory may access the map or any of its views.
      * <p>
@@ -471,17 +494,18 @@ public final class Lazy {
         // Protect against TOC-TOU attacks; also checks keys and their elements for null.
         final Set<K> keyCopies = Set.copyOf(keys);
         Objects.requireNonNull(computingFunction);
-        if (policy != Policy.atMostOnce()) {
+        var settings = (CustomPolicy) policy;
+        if (settings.concurrency() == Policy.Concurrency.CONFINED) {
             throw new UnsupportedOperationException();
         }
         // Test the original set to retain the enum-key specialization.
         if (keys instanceof EnumSet<?> && !keyCopies.isEmpty()) {
             @SuppressWarnings("unchecked")
-            var enumMap = (Map<K, V>) LazyCollections.ofLazyMapWithEnumKeys(keyCopies, computingFunction);
+            var enumMap = (Map<K, V>) LazyCollections.ofLazyMapWithEnumKeys(settings, keyCopies, computingFunction);
             return enumMap;
         } else {
             // A computed map is not Serializable, even when empty.
-            return LazyCollections.ofLazyMap(keyCopies, computingFunction);
+            return LazyCollections.ofLazyMap(settings, keyCopies, computingFunction);
         }
     }
 
@@ -509,6 +533,8 @@ public final class Lazy {
      * Under every {@linkplain ##policies policy}, the set computes and caches a
      * membership decision independently for each candidate. Testing a candidate
      * with {@link Set#contains(Object)} computes its membership if necessary.
+     * The predicate receives the candidate stored at construction, even when
+     * a distinct but equal object is used to test membership.
      * A cached decision of {@code true} includes the candidate in the set,
      * while {@code false} excludes it. The decision remains cached for the
      * lifetime of the set.
@@ -559,11 +585,6 @@ public final class Lazy {
         Objects.requireNonNull(policy);
         Objects.requireNonNull(elementCandidates);
         Objects.requireNonNull(computingFunction);
-        if (policy != Policy.atMostOnce()) {
-            // Validate the candidates before reporting an unsupported policy.
-            Set.copyOf(elementCandidates);
-            throw new UnsupportedOperationException();
-        }
-        return LazyCollections.ofLazySet(elementCandidates, computingFunction);
+        return LazyCollections.ofLazySet(policy, elementCandidates, computingFunction);
     }
 }

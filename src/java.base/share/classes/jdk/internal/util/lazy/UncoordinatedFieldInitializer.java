@@ -1,0 +1,59 @@
+/*
+ * Copyright (c) 2026, Oracle and/or its affiliates. All rights reserved.
+ * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
+ *
+ * This code is free software; you can redistribute it and/or modify it
+ * under the terms of the GNU General Public License version 2 only, as
+ * published by the Free Software Foundation.  Oracle designates this
+ * particular file as subject to the "Classpath" exception as provided
+ * by Oracle in the LICENSE file that accompanied this code.
+ *
+ * This code is distributed in the hope that it will be useful, but WITHOUT
+ * ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or
+ * FITNESS FOR A PARTICULAR PURPOSE.  See the GNU General Public License
+ * version 2 for more details (a copy is included in the LICENSE file that
+ * accompanied this code).
+ *
+ * You should have received a copy of the GNU General Public License version
+ * 2 along with this work; if not, write to the Free Software Foundation,
+ * Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301 USA.
+ *
+ * Please contact Oracle, 500 Oracle Parkway, Redwood Shores, CA 94065 USA
+ * or visit www.oracle.com if you need additional information or have any
+ * questions.
+ */
+
+package jdk.internal.util.lazy;
+
+import java.util.LazyInitializers.OfScalar;
+import java.util.Objects;
+
+/**
+ * Plain access to a direct reference field for code that coordinates all
+ * access to its storage. The caller must confine the receiver or order its
+ * construction and each handoff to another thread using happens-before.
+ * This requirement applies to every initializer selecting the same field.
+ */
+public interface UncoordinatedFieldInitializer<T, C, R> {
+    /**
+     * Returns the installed value, computing on a miss. If the computation
+     * reenters and installs a value, a normally returning outer computation
+     * observes that installation. An exception from the computer propagates.
+     */
+    R getOrComputeUncoordinated(T receiver, C context);
+
+    /**
+     * Obtains the plain-access view of a direct reference instance field.
+     * The original initializer supplies the field, computer and access checks.
+     */
+    static <T, C, R> UncoordinatedFieldInitializer<T, C, R> of(OfScalar<T, C, R> initializer) {
+        Objects.requireNonNull(initializer);
+        if (initializer instanceof UncoordinatedFieldInitializer<?, ?, ?> view) {
+            // The direct initializer implements both interfaces with the same arguments.
+            @SuppressWarnings("unchecked")
+            var typed = (UncoordinatedFieldInitializer<T, C, R>) view;
+            return typed;
+        }
+        throw new IllegalArgumentException("Expected a direct initializer for a reference instance field");
+    }
+}

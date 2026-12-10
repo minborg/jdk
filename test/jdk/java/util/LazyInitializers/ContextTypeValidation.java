@@ -29,6 +29,7 @@
  */
 
 import java.lang.invoke.ReflectiveAccessOnly;
+import java.lang.invoke.ReflectiveAccessOnly.Scope;
 import java.util.LazyInitializers;
 
 import org.junit.jupiter.params.ParameterizedTest;
@@ -44,9 +45,9 @@ public class ContextTypeValidation {
         private String value;
         @ReflectiveAccessOnly
         private static String staticValue;
-        @ReflectiveAccessOnly(arrayElements = true)
+        @ReflectiveAccessOnly(Scope.ELEMENTS)
         private final String[] array = new String[1];
-        @ReflectiveAccessOnly(arrayElements = true)
+        @ReflectiveAccessOnly(Scope.ELEMENTS)
         private static final String[] staticArray = new String[1];
     }
 
@@ -80,12 +81,7 @@ public class ContextTypeValidation {
                 Object.class, String.class, CharSequence.class, ValueContext.class,
                 String[].class, int[].class, String[][].class, Void.class
         }) {
-            if (factory == Factory.INSTANCE_FIELD || factory == Factory.INSTANCE_ARRAY) {
-                create(factory, contextType);
-            } else {
-                assertThrows(UnsupportedOperationException.class,
-                        () -> create(factory, contextType), contextType.getTypeName());
-            }
+            create(factory, contextType);
         }
     }
 

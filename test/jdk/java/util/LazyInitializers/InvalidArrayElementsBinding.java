@@ -4,9 +4,7 @@
  *
  * This code is free software; you can redistribute it and/or modify it
  * under the terms of the GNU General Public License version 2 only, as
- * published by the Free Software Foundation.  Oracle designates this
- * particular file as subject to the "Classpath" exception as provided
- * by Oracle in the LICENSE file that accompanied this code.
+ * published by the Free Software Foundation.
  *
  * This code is distributed in the hope that it will be useful, but WITHOUT
  * ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or
@@ -23,18 +21,20 @@
  * questions.
  */
 
-package jdk.internal.util;
+/*
+ * @test
+ * @summary An element descriptor has no direct access operations and rejects incompatible array storage
+ * @enablePreview
+ * @compile/fail/ref=InvalidArrayElementsBinding.out -XDrawDiagnostics InvalidArrayElementsBinding.java
+ */
 
-import java.util.Lazy.Policy.Concurrency;
-import java.util.Lazy.Policy.Failure;
-import java.util.Lazy.Policy.Recursion;
+import java.util.LazyInitializers.ArrayElements;
+import java.util.LazyInitializers.OfScalar;
 
-/** The predefined policies returned by the lazy factories. */
-public final class StandardPolicies {
-    public static final CustomPolicy AT_MOST_ONCE =
-            new CustomPolicy(Concurrency.SERIALIZED, Failure.STICKY, Recursion.DETECT);
-    public static final CustomPolicy RACE_TO_PUBLISH =
-            new CustomPolicy(Concurrency.PUBLISH, Failure.RETRY, Recursion.UNCHECKED);
-
-    private StandardPolicies() { }
+class InvalidArrayElementsBinding {
+    void reject(ArrayElements<int[], Void, Integer> ints, OfScalar<Object, Void, long[]> longs) {
+        longs.andThen(ints);
+        ints.get(new int[1], 0);
+        ints.getOrCompute(new int[1], 0);
+    }
 }

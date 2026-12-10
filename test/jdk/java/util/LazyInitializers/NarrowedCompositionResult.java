@@ -28,6 +28,7 @@
  * @compile/fail/ref=NarrowedCompositionResult.out -XDrawDiagnostics NarrowedCompositionResult.java
  */
 
+import java.util.LazyInitializers.ArrayElements;
 import java.util.LazyInitializers.OfArray;
 import java.util.LazyInitializers.OfScalar;
 
@@ -35,9 +36,11 @@ class NarrowedCompositionResult {
     static <T, U> void rejectNarrowing(OfScalar<T, Void, U> scalar,
                                        OfArray<T, Void, U> array,
                                        OfScalar<U, Void, Number> finalScalar,
-                                       OfArray<U, Void, Number> finalArray) {
+                                       OfArray<U, Void, Number> finalArray,
+                                       ArrayElements<U, Void, Number> elements) {
         OfScalar<T, Void, Integer> scalarThenScalar = scalar.andThen(finalScalar);
         OfArray<T, Void, Integer> scalarThenArray = scalar.andThen(finalArray);
+        OfArray<T, Void, Integer> scalarThenElements = scalar.andThen(elements);
         OfArray<T, Void, Integer> arrayThenScalar = array.andThen(finalScalar);
     }
 }

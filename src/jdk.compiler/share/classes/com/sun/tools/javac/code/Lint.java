@@ -391,7 +391,10 @@ public class Lint {
         /**
          * Warn about use of restricted methods.
          */
-        RESTRICTED("restricted");
+        RESTRICTED("restricted"),
+
+        /** Warn about direct access restricted by @ReflectiveAccessOnly. */
+        REFLECTIVE_ACCESS_ONLY("reflective-access-only");
 
         enum Property { NO_ANNOTATION_SUPPRESSION, ENABLED_BY_DEFAULT }
 

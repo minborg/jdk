@@ -639,6 +639,14 @@ file system locations may be directories, JAR files or JMOD files.
 
     -   `rawtypes`: Warns about the use of raw types.
 
+    -   `reflective-access-only`: Warns about direct reads or writes of fields,
+        method invocations, and method references restricted by
+        `java.lang.invoke.ReflectiveAccessOnly`. It also warns about indexing
+        an array directly through a field or method invocation whose annotation
+        restricts element access. For a method, the declaration selected at
+        compile time determines both restrictions. The check recognizes
+        parentheses and casts around the array expression and does not track aliases.
+
     -   `removal`: Warns about the use of an API that has been marked for
         removal.
 

@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2022, 2024, Oracle and/or its affiliates. All rights reserved.
+ * Copyright (c) 2022, 2026, Oracle and/or its affiliates. All rights reserved.
  * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
  *
  * This code is free software; you can redistribute it and/or modify it
@@ -36,7 +36,9 @@ import java.lang.classfile.constantpool.DynamicConstantPoolEntry;
 import java.lang.classfile.constantpool.MemberRefEntry;
 import java.lang.classfile.constantpool.NameAndTypeEntry;
 import java.lang.constant.ClassDesc;
+import java.lang.invoke.ReflectiveAccessOnly;
 import java.lang.reflect.AccessFlag;
+import java.util.LazyInitializers;
 import java.util.LinkedList;
 import java.util.List;
 import java.util.stream.Collectors;
@@ -44,6 +46,7 @@ import java.util.stream.Collectors;
 import jdk.internal.classfile.impl.BoundAttribute;
 import jdk.internal.classfile.impl.CodeImpl;
 import jdk.internal.classfile.impl.Util;
+import jdk.internal.util.lazy.UncoordinatedFieldInitializer;
 
 public final class VerificationWrapper {
     final ClassModel clm;
@@ -82,6 +85,15 @@ public final class VerificationWrapper {
     }
 
     class MethodWrapper {
+
+        // Each verification owns its wrappers and only reads the cached bytecode.
+        private static final UncoordinatedFieldInitializer<MethodWrapper, Void, byte[]> CODE =
+                UncoordinatedFieldInitializer.of(LazyInitializers.ofField(
+                        MethodWrapper.class, byte[].class, "code", Void.class,
+                        (method, _) -> method.c.codeArray()));
+
+        @ReflectiveAccessOnly
+        private byte[] code;
 
         final MethodModel m;
         private final CodeImpl c;
@@ -141,7 +153,7 @@ public final class VerificationWrapper {
         }
 
         byte[] codeArray() {
-            return c == null ? null : c.codeArray();
+            return c == null ? null : CODE.getOrComputeUncoordinated(this, null);
         }
 
         List<int[]> exceptionTable() {

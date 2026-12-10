@@ -3222,6 +3222,9 @@ public class Check {
                         for (JCAnnotation rcAnnot : rc.declarationFor().mods.annotations) {
                             if (rcAnnot.pos == fieldAnnot.pos) {
                                 rcAnnot.setType(fieldAnnot.type);
+                                // Keep the resolved arguments even if this annotation is
+                                // later removed from the backing field and its other copies.
+                                rcAnnot.args = fieldAnnot.args;
                                 break;
                             }
                         }
@@ -3884,6 +3887,96 @@ public class Check {
     void checkRestricted(DiagnosticPosition pos, Symbol s) {
         if (s.kind == MTH && (s.flags() & RESTRICTED) != 0) {
             log.warning(pos, LintWarnings.RestrictedMethod(s.enclClass(), s));
+        }
+    }
+
+    // Check source uses after attribution, when annotations on the selected members
+    // are complete, including those on fields referenced in annotation arguments.
+    void checkReflectiveAccess(JCTree tree) {
+        if (lint.isEnabled(LintCategory.REFLECTIVE_ACCESS_ONLY)) {
+            new ReflectiveAccessChecker().scan(tree);
+        }
+    }
+
+    private class ReflectiveAccessChecker extends TreeScanner {
+        // A record component annotation can occur in several generated declarations.
+        private final Set<Integer> reported = new HashSet<>();
+
+        @Override
+        public void visitClassDef(JCClassDecl tree) {
+            if (tree.sym != null && tree.sym.isRecord()) {
+                for (RecordComponent component : tree.sym.getRecordComponents()) {
+                    scan(component.getOriginalAnnos());
+                }
+            }
+            super.visitClassDef(tree);
+        }
+
+        @Override
+        public void visitIdent(JCIdent tree) {
+            checkField(tree, tree.sym);
+        }
+
+        @Override
+        public void visitSelect(JCFieldAccess tree) {
+            super.visitSelect(tree);
+            checkField(tree, tree.sym);
+        }
+
+        private void checkField(JCTree tree, Symbol sym) {
+            if (sym instanceof VarSymbol && sym.owner.kind == TYP) {
+                checkReflectiveAccess(tree, sym);
+            }
+        }
+
+        @Override
+        public void visitApply(JCMethodInvocation tree) {
+            super.visitApply(tree);
+            checkReflectiveAccess(tree.meth, TreeInfo.symbol(tree.meth));
+        }
+
+        @Override
+        public void visitReference(JCMemberReference tree) {
+            super.visitReference(tree);
+            checkReflectiveAccess(tree, tree.sym);
+        }
+
+        @Override
+        public void visitIndexed(JCArrayAccess tree) {
+            super.visitIndexed(tree);
+            JCExpression array = TreeInfo.skipParens(tree.indexed);
+            while (array instanceof JCTypeCast cast) {
+                array = TreeInfo.skipParens(cast.expr);
+            }
+            // Stop at the first subscript: the next one indexes a different array.
+            if (array.hasTag(IDENT) || array.hasTag(SELECT) || array.hasTag(APPLY)) {
+                checkReflectiveAccess(tree, TreeInfo.symbolFor(array));
+            }
+        }
+
+        private void checkReflectiveAccess(JCTree tree, Symbol member) {
+            if (member == null || (member.kind != VAR && member.kind != MTH)) {
+                return;
+            }
+            member = member.baseSymbol();
+            Attribute.Compound annotation = member.attribute(syms.reflectiveAccessOnlyType.tsym);
+            if (annotation == null) {
+                return;
+            }
+            Attribute scope = annotation.member(names.value);
+            boolean element = tree.hasTag(INDEXED);
+            boolean restricted = scope == null ? !element : scope instanceof Attribute.Enum e &&
+                    switch (e.value.name.toString()) {
+                        case "DECLARATION" -> !element;
+                        case "ELEMENTS" -> element;
+                        case "DECLARATION_AND_ELEMENTS" -> true;
+                        default -> false;
+                    };
+            if (restricted && reported.add(tree.pos)) {
+                log.warning(tree.pos(), element
+                        ? LintWarnings.ReflectiveAccessOnlyElement(member.owner, member)
+                        : LintWarnings.ReflectiveAccessOnlyMember(member.owner, member));
+            }
         }
     }
 

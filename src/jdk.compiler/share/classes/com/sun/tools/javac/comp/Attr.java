@@ -5385,6 +5385,7 @@ public class Attr extends JCTree.Visitor {
 
         // Now that this tree is attributed, we can calculate the Lint configuration everywhere within it
         lintMapper.calculateLints(env.toplevel.sourcefile, env.tree);
+        chk.checkReflectiveAccess(env.tree);
     }
 
     public void attribPackage(DiagnosticPosition pos, PackageSymbol p) {

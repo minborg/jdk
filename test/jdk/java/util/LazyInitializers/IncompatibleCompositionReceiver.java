@@ -23,7 +23,7 @@
 
 /*
  * @test
- * @summary All andThen overloads reject an Integer receiver for a first stage that returns Number
+ * @summary Composed initializers reject an Integer receiver for a first stage that returns Number
  * @enablePreview
  * @compile/fail/ref=IncompatibleCompositionReceiver.out -XDrawDiagnostics IncompatibleCompositionReceiver.java
  */

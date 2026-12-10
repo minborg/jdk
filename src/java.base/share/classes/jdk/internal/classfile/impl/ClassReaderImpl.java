@@ -33,6 +33,7 @@ import java.lang.classfile.constantpool.LoadableConstantEntry;
 import java.lang.classfile.constantpool.PoolEntry;
 import java.lang.classfile.constantpool.Utf8Entry;
 import java.lang.invoke.ReflectiveAccessOnly;
+import java.lang.invoke.ReflectiveAccessOnly.Scope;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.LazyInitializers;
@@ -61,7 +62,7 @@ public final class ClassReaderImpl
 
     final ClassFileImpl context;
     final int interfacesPos;
-    @ReflectiveAccessOnly(arrayElements = true)
+    @ReflectiveAccessOnly(Scope.ELEMENTS)
     private final PoolEntry[] cp;
 
     private ClassModel containedClass;
