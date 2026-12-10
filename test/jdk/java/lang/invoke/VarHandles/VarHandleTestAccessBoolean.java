@@ -146,6 +146,21 @@ public class VarHandleTestAccessBoolean extends VarHandleBaseTest {
     }
 
     @Test
+    public void testStableReads() {
+        assertEquals(true, (boolean) vhFinalField.getStable(this));
+        assertEquals(true, (boolean) vhFinalField.getStableAcquire(this));
+        assertEquals(true, (boolean) vhStaticFinalField.getStable());
+        assertEquals(true, (boolean) vhStaticFinalField.getStableAcquire());
+
+        boolean[] array = new boolean[2];
+        assertEquals(array[1], (boolean) vhArray.getStable(array, 1));
+        assertEquals(array[1], (boolean) vhArray.getStableAcquire(array, 1));
+        array[1] = true;
+        assertEquals(true, (boolean) vhArray.getStable(array, 1));
+        assertEquals(true, (boolean) vhArray.getStableAcquire(array, 1));
+    }
+
+    @Test
     public void testEquals() {
         VarHandle[] vhs1 = allocate(true);
         VarHandle[] vhs2 = allocate(true);

@@ -25,9 +25,7 @@
 
 package java.util;
 
-import jdk.internal.lang.LazyConstantImpl;
 import jdk.internal.misc.Unsafe;
-import jdk.internal.util.lazy.CustomPolicy;
 import jdk.internal.util.ImmutableBitSetPredicate;
 import jdk.internal.vm.annotation.AOTSafeClassInitializer;
 import jdk.internal.vm.annotation.ForceInline;
@@ -67,11 +65,11 @@ final class LazyCollections {
         private final Mutexes mutexes;
         private final Throwables throwables;
 
-        private LazyList(Lazy.Policy.Failure failure, int size, IntFunction<? extends E> computingFunction) {
+        private LazyList(Lazy.Mode mode, int size, IntFunction<? extends E> computingFunction) {
             this.elements = newGenericArray(size);
             this.functionHolder = new FunctionHolder<>(computingFunction, size);
             this.mutexes = new Mutexes(size);
-            this.throwables = failure == Lazy.Policy.Failure.STICKY ? new Throwables(size) : null;
+            this.throwables = mode == Lazy.Mode.AT_MOST_ONCE ? new Throwables(size) : null;
             super(size);
         }
 
@@ -152,16 +150,6 @@ final class LazyCollections {
 
     }
 
-    private record Failure(String exceptionType) { }
-
-    @SuppressWarnings("unchecked")
-    private static <E> E value(Object outcome, Throwable cause) {
-        if (outcome instanceof Failure failure) {
-            throw new NoSuchElementException("Lazy computation failed with " + failure.exceptionType, cause);
-        }
-        return (E) outcome;
-    }
-
     @FunctionalInterface
     private interface IndexedFunction<K, V> {
         V apply(K key, int index);
@@ -169,103 +157,48 @@ final class LazyCollections {
 
     private static final class PublishingValues<K, V> implements IndexedFunction<K, V> {
         @Stable
-        private final Object[] outcomes;
+        private final V[] values;
         private final FunctionHolder<IndexedFunction<K, V>> functionHolder;
-        private final boolean sticky;
 
-        PublishingValues(CustomPolicy policy, int size, int backingSize, IndexedFunction<K, V> function) {
-            outcomes = new Object[backingSize];
+        PublishingValues(int size, int backingSize, IndexedFunction<K, V> function) {
+            values = newGenericArray(backingSize);
             functionHolder = new FunctionHolder<>(function, size);
-            sticky = policy.failure() == Lazy.Policy.Failure.STICKY;
         }
 
         @Override
+        @SuppressWarnings("unchecked")
         public V apply(K key, int index) {
             long offset = offsetFor(index);
-            Object outcome = UNSAFE.getReferenceAcquire(outcomes, offset);
-            if (outcome != null) {
-                return value(outcome, null);
+            V installed = (V) UNSAFE.getReferenceAcquire(values, offset);
+            if (installed != null) {
+                return installed;
             }
-            // Snapshot the function before rechecking the outcome. A null function
+            // Snapshot the function before rechecking for an installed value. A null function
             // means the last installation has completed, including for this index.
             var function = functionHolder.function();
-            Object installed = UNSAFE.getReferenceAcquire(outcomes, offset);
+            installed = (V) UNSAFE.getReferenceAcquire(values, offset);
             if (installed != null) {
-                return value(installed, null);
+                return installed;
             }
-            Object candidate;
-            Throwable cause = null;
-            try {
-                candidate = Objects.requireNonNull(function.apply(key, index));
-            } catch (RuntimeException | Error ex) {
-                if (!sticky) {
-                    throw ex;
-                }
-                candidate = new Failure(ex.getClass().getName());
-                cause = ex;
-            }
+            V candidate = Objects.requireNonNull(function.apply(key, index));
             // Another thread, or a nested computation on this thread, may have won.
-            installed = UNSAFE.compareAndExchangeReference(outcomes, offset, null, candidate);
+            installed = (V) UNSAFE.compareAndExchangeReference(values, offset, null, candidate);
             if (installed != null) {
-                return value(installed, null);
+                return installed;
             }
             functionHolder.countDown();
-            return value(candidate, cause);
+            return candidate;
         }
 
-    }
-
-    // Access is either thread-confined or coordinated externally by the caller.
-    private static final class UncoordinatedValues<K, V> implements IndexedFunction<K, V> {
-        private final Object[] outcomes;
-        private final boolean sticky;
-        private IndexedFunction<K, V> function;
-        private int remaining;
-
-        UncoordinatedValues(CustomPolicy policy, int size, int backingSize, IndexedFunction<K, V> function) {
-            this.outcomes = new Object[backingSize];
-            this.sticky = policy.failure() == Lazy.Policy.Failure.STICKY;
-            this.function = size == 0 ? null : function;
-            this.remaining = size;
-        }
-
-        @Override
-        public V apply(K key, int index) {
-            Object outcome = outcomes[index];
-            if (outcome != null) {
-                return value(outcome, null);
-            }
-            Object candidate;
-            Throwable cause = null;
-            try {
-                candidate = Objects.requireNonNull(function.apply(key, index));
-            } catch (RuntimeException | Error ex) {
-                if (!sticky) {
-                    throw ex;
-                }
-                candidate = new Failure(ex.getClass().getName());
-                cause = ex;
-            }
-            // A reentrant access can install an outcome while the function runs.
-            outcome = outcomes[index];
-            if (outcome != null) {
-                return value(outcome, null);
-            }
-            outcomes[index] = candidate;
-            if (--remaining == 0) {
-                function = null;
-            }
-            return value(candidate, cause);
-        }
     }
 
     @jdk.internal.ValueBased
-    private static final class PolicyList<E> extends AbstractLazyList<E> {
-        private final IndexedFunction<Void, E> values;
+    private static final class PublishingList<E> extends AbstractLazyList<E> {
+        private final PublishingValues<Void, E> values;
 
-        PolicyList(CustomPolicy policy, int size, IntFunction<? extends E> function) {
+        PublishingList(int size, IntFunction<? extends E> function) {
             super(size);
-            values = uncheckedValues(policy, size, size, (_, i) -> function.apply(i));
+            values = new PublishingValues<>(size, size, (_, i) -> function.apply(i));
         }
 
         @Override
@@ -284,7 +217,7 @@ final class LazyCollections {
         private final Integer min;
         private final IntPredicate member;
 
-        public LazyEnumMap(CustomPolicy policy, Set<K> set,
+        public LazyEnumMap(Lazy.Mode mode, Set<K> set,
                            Class<K> enumType,
                            int min,
                            int backingSize,
@@ -293,7 +226,7 @@ final class LazyCollections {
             this.enumType = enumType;
             this.min = min;
             this.member = member;
-            super(policy, set, backingSize, computingFunction);
+            super(mode, set, backingSize, computingFunction);
         }
 
         @Override
@@ -301,6 +234,11 @@ final class LazyCollections {
         public boolean containsKey(Object o) {
             return enumType.isAssignableFrom(o.getClass())
                     && member.test(((Enum<?>) o).ordinal());
+        }
+
+        @Override
+        K storedKey(Object key) {
+            return containsKey(key) ? enumType.cast(key) : null;
         }
 
         @ForceInline
@@ -335,7 +273,7 @@ final class LazyCollections {
         @Stable
         private final K[] keysByIndex;
 
-        public LazyMap(CustomPolicy policy, Set<K> keys, Function<? super K, ? extends V> computingFunction) {
+        public LazyMap(Lazy.Mode mode, Set<K> keys, Function<? super K, ? extends V> computingFunction) {
             @SuppressWarnings("unchecked")
             final Entry<K, Integer>[] entries = (Entry<K, Integer>[]) new Entry<?, ?>[keys.size()];
             final K[] storedKeys = newGenericArray(keys.size());
@@ -347,7 +285,7 @@ final class LazyCollections {
             }
             this.keysByIndex = storedKeys;
             this.indexMapper = Map.ofEntries(entries);
-            super(policy, keys, i, computingFunction);
+            super(mode, keys, i, computingFunction);
         }
 
         @ForceInline
@@ -361,6 +299,12 @@ final class LazyCollections {
         }
 
         @Override public boolean containsKey(Object o) { return indexMapper.containsKey(o); }
+
+        @Override
+        K storedKey(Object key) {
+            Integer index = indexMapper.get(key);
+            return index == null ? null : keysByIndex[index];
+        }
 
         @ForceInline
         @Override
@@ -379,11 +323,11 @@ final class LazyCollections {
         @Stable
         private final V[] values;
 
-        SerializedMapValues(Lazy.Policy.Failure failure, int size, int backingSize, Function<? super K, ? extends V> function) {
+        SerializedMapValues(Lazy.Mode mode, int size, int backingSize, Function<? super K, ? extends V> function) {
             super(function, size);
             values = newGenericArray(backingSize);
             mutexes = new Mutexes(backingSize);
-            throwables = failure == Lazy.Policy.Failure.STICKY ? new Throwables(backingSize) : null;
+            throwables = mode == Lazy.Mode.AT_MOST_ONCE ? new Throwables(backingSize) : null;
         }
 
         @Override
@@ -410,20 +354,23 @@ final class LazyCollections {
         @Stable
         private long hash;
 
-        private AbstractLazyMap(CustomPolicy policy,
+        private AbstractLazyMap(Lazy.Mode mode,
                                 Set<K> keySet,
                                 int backingSize,
                                 Function<? super K, ? extends V> computingFunction) {
             this.size = keySet.size();
-            this.functionHolder = policy.concurrency() == Lazy.Policy.Concurrency.SERIALIZED
-                    ? new SerializedMapValues<>(policy.failure(), size, backingSize, computingFunction)
-                    : uncheckedValues(policy, size, backingSize, (key, _) -> computingFunction.apply(key));
+            this.functionHolder = switch (mode) {
+                case AT_MOST_ONCE, SERIALIZED -> new SerializedMapValues<>(mode, size, backingSize, computingFunction);
+                case RACE_TO_PUBLISH -> new PublishingValues<>(size, backingSize, (key, _) -> computingFunction.apply(key));
+            };
             this.keySet = keySet;
             this.entrySet = LazyMapEntrySet.of(this);
         }
 
         // Abstract methods
         @Override public abstract boolean containsKey(Object o);
+        // Returns the stored key equal to the non-null lookup key, or null if absent.
+        abstract K storedKey(Object key);
         abstract int indexFor(K key);
 
         // Public methods
@@ -441,6 +388,11 @@ final class LazyCollections {
                 }
             }
             return false;
+        }
+
+        @Override
+        public final boolean equals(Object o) {
+            return o == this || o instanceof Map<?, ?> other && entrySet.equals(other.entrySet());
         }
 
         @Override
@@ -498,6 +450,41 @@ final class LazyCollections {
             @Override public Iterator<Entry<K, V>> iterator() { return LazyMapIterator.of(map); }
             @Override public int                   size() { return map.size(); }
             @Override public int                   hashCode() { return map.hashCode(); }
+
+            @Override
+            public boolean contains(Object o) {
+                return matchingKey(o) != null;
+            }
+
+            @Override
+            public boolean equals(Object o) {
+                if (o == this) {
+                    return true;
+                }
+                if (!(o instanceof Set<?> other) || other.size() != size()) {
+                    return false;
+                }
+                // A reference-equality map can expose multiple entries equal to one of ours.
+                // Track our stored keys by identity so this bookkeeping never calls user code.
+                var matched = new IdentityHashMap<K, Boolean>();
+                for (Object entry : other) {
+                    K key = matchingKey(entry);
+                    if (key == null || matched.put(key, Boolean.TRUE) != null) {
+                        return false;
+                    }
+                }
+                return matched.size() == size();
+            }
+
+            private K matchingKey(Object o) {
+                if (!(o instanceof Entry<?, ?> entry)) {
+                    return null;
+                }
+                Object key = entry.getKey();
+                K storedKey = key == null ? null : map.storedKey(key);
+                // Compare against the actual entry, including for entries using reference equality.
+                return storedKey != null && entry.equals(new LazyEntry<>(storedKey, map)) ? storedKey : null;
+            }
 
             // For @ValueBased
             private static <K, V> LazyMapEntrySet<K, V> of(AbstractLazyMap<K, V> outer) {
@@ -584,7 +571,35 @@ final class LazyCollections {
                 super();
             }
 
-            @Override public Iterator<V> iterator() { return map.new ValueIterator(); }
+            @Override
+            public Iterator<V> iterator() {
+                return new Iterator<>() {
+                    private final Iterator<K> keys = map.keySet.iterator();
+                    private K pending;
+
+                    @Override
+                    public boolean hasNext() {
+                        return pending != null || keys.hasNext();
+                    }
+
+                    @Override
+                    public V next() {
+                        for (;;) {
+                            if (pending == null) {
+                                pending = keys.next();
+                            }
+                            K key = pending;
+                            V value = map.get(key);
+                            // A nested next() may have consumed this key or left another pending.
+                            if (pending == key) {
+                                pending = null;
+                                return value;
+                            }
+                        }
+                    }
+                };
+            }
+
             @Override public int         size() { return map.size(); }
             @Override public boolean     isEmpty() { return map.isEmpty(); }
             @Override public boolean     contains(Object v) { return map.containsValue(v); }
@@ -614,9 +629,9 @@ final class LazyCollections {
         @Stable
         private long hash;
 
-        public LazySet(Lazy.Policy policy, Set<? extends E> elementCandidates,
+        public LazySet(Lazy.Mode mode, Set<? extends E> elementCandidates,
                        Predicate<? super E> computingFunction) {
-            this.map = Lazy.ofMap(policy, elementCandidates, computingFunction::test);
+            this.map = Lazy.ofMap(mode, elementCandidates, computingFunction::test);
             super();
         }
 
@@ -657,7 +672,8 @@ final class LazyCollections {
 
             private final Iterator<Map.Entry<E, Boolean>> iterator;
 
-            E current;
+            private Map.Entry<E, Boolean> pending;
+            private E current;
 
             public LazySetIterator(Iterator<Map.Entry<E, Boolean>> iterator) {
                 this.iterator = iterator;
@@ -666,32 +682,32 @@ final class LazyCollections {
 
             @Override
             public boolean hasNext() {
-                if (current != null) {
-                    return true;
-                }
-                while (iterator.hasNext()) {
-                    Map.Entry<E, Boolean> e = iterator.next();
-                    if (e.getValue()) {
-                        current = e.getKey();
-                        return true;
+                while (current == null) {
+                    if (pending == null) {
+                        if (!iterator.hasNext()) {
+                            return false;
+                        }
+                        pending = iterator.next();
+                    }
+                    var candidate = pending;
+                    boolean included = candidate.getValue();
+                    // The predicate may have reentered this iterator and advanced past the candidate.
+                    if (pending == candidate) {
+                        if (included) {
+                            current = candidate.getKey();
+                        }
+                        pending = null;
                     }
                 }
-                return false;
+                return true;
             }
 
             @Override
             public E next() {
-                E e = current;
-                if (e != null) {
-                    return consumeCurrent(e);
-                }
                 if (!hasNext()) {
                     throw new NoSuchElementException();
                 }
-                return consumeCurrent(current);
-            }
-
-            private E consumeCurrent(E e) {
+                E e = current;
                 current = null;
                 return e;
             }
@@ -743,9 +759,7 @@ final class LazyCollections {
             // Snapshot
             var mutexes = this.mutexes;
             if (mutexes == null) {
-                // We have already computed all the elements and if we end up here
-                // there was at least one unchecked exception thrown by the
-                // computing function.
+                // Every result has already been installed or its failure recorded.
                 return null;
             }
             // Check if there already is a mutex (Object or TOMB_STONE)
@@ -833,9 +847,7 @@ final class LazyCollections {
         synchronized (mutex) {
             final T t = array[index];  // Plain semantics suffice here
             if (t == null) {
-                if (throwables != null) {
-                    throwIfPreviousException(index, throwables, input);
-                }
+                throwIfPreviousException(index, throwables, input);
                 try {
                     final T newValue = Objects.requireNonNull(compute.apply(functionHolder.function(), input));
 
@@ -850,7 +862,7 @@ final class LazyCollections {
                     // Wrap the initial throwable without pinning its class loader.
                     throw noSuchElementException(x.getClass().getName(), input, x);
                 } finally {
-                    // RETRY needs the same function and mutex until a value is installed.
+                    // A retryable failure keeps both the function and the same per-result mutex.
                     if (throwables != null || array[index] != null) {
                         functionHolder.countDown();
                         mutexes.releaseMutex(offset);
@@ -862,6 +874,9 @@ final class LazyCollections {
     }
 
     private static void throwIfPreviousException(int index, Throwables throwables, Object input) {
+        if (throwables == null) {
+            return;
+        }
         final var throwable = throwables.get(index);
         if (throwable.isPresent()) {
             throw noSuchElementException(throwable.get(), input, null);
@@ -871,19 +886,28 @@ final class LazyCollections {
     private static NoSuchElementException noSuchElementException(String throwableName,
                                                          Object input,
                                                          Throwable cause) {
-        final String isolatedToString = LazyConstantImpl.isolateToString(input);
         var message = "Unable to access the lazy collection because " + throwableName +
-                " was thrown at initial computation for input '" + isolatedToString + "'";
+                " was thrown at initial computation for input '" + describeInput(input) + "'";
         return new NoSuchElementException(message, cause);
     }
 
+    // Failure reporting can run under the result's monitor. It must not call user code.
+    private static String describeInput(Object input) {
+        return switch (input) {
+            case Integer index -> Integer.toString(index);
+            case String key -> key;
+            case Enum<?> key -> key.name();
+            default -> Objects.toIdentityString(input);
+        };
+    }
+
     private static InternalError cannotReachHere(FunctionHolder<?> functionHolder, Object input) {
-        return new InternalError("cannot reach here: " + functionHolder.function() + " for " + LazyConstantImpl.isolateToString(input));
+        return new InternalError("cannot reach here: " + functionHolder.function() + " for " + describeInput(input));
     }
 
     private static void preventReentry(Object mutex, Object input) {
         if (Thread.holdsLock(mutex)) {
-            throw new IllegalStateException("Recursive initialization of a lazy collection is illegal: " + LazyConstantImpl.isolateToString(input));
+            throw new IllegalStateException("Recursive initialization of a lazy collection is illegal: " + describeInput(input));
         }
     }
 
@@ -946,33 +970,25 @@ final class LazyCollections {
 
     // Factories
 
-    static <E> List<E> ofLazyList(CustomPolicy policy, int size, IntFunction<? extends E> function) {
-        if (policy.concurrency() == Lazy.Policy.Concurrency.SERIALIZED) {
-            return new LazyList<>(policy.failure(), size, function);
-        }
-        List<E> list = new PolicyList<>(policy, size, function);
-        return policy.concurrency() == Lazy.Policy.Concurrency.CONFINED ? new ConfinedList<>(list) : list;
+    static <E> List<E> ofLazyList(Lazy.Mode mode, int size, IntFunction<? extends E> function) {
+        return switch (mode) {
+            case AT_MOST_ONCE, SERIALIZED -> new LazyList<>(mode, size, function);
+            case RACE_TO_PUBLISH -> new PublishingList<>(size, function);
+        };
     }
 
-    private static <K, V> IndexedFunction<K, V> uncheckedValues(CustomPolicy policy, int size, int backingSize,
-                                                                 IndexedFunction<K, V> function) {
-        return policy.concurrency() == Lazy.Policy.Concurrency.PUBLISH
-                ? new PublishingValues<>(policy, size, backingSize, function)
-                : new UncoordinatedValues<>(policy, size, backingSize, function);
-    }
-
-    static <K, V> Map<K, V> ofLazyMap(CustomPolicy policy, Set<K> keys,
+    static <K, V> Map<K, V> ofLazyMap(Lazy.Mode mode, Set<K> keys,
                                        Function<? super K, ? extends V> computingFunction) {
-        return new LazyMap<>(policy, keys, computingFunction);
+        return new LazyMap<>(mode, keys, computingFunction);
     }
 
-    static <E> Set<E> ofLazySet(Lazy.Policy policy, Set<? extends E> elementCandidates,
+    static <E> Set<E> ofLazySet(Lazy.Mode mode, Set<? extends E> elementCandidates,
                                 Predicate<? super E> computingFunction) {
-        return new LazySet<>(policy, elementCandidates, computingFunction);
+        return new LazySet<>(mode, elementCandidates, computingFunction);
     }
 
     @SuppressWarnings("unchecked")
-    static <K, E extends Enum<E>, V> Map<K, V> ofLazyMapWithEnumKeys(CustomPolicy policy, Set<K> keys,
+    static <K, E extends Enum<E>, V> Map<K, V> ofLazyMapWithEnumKeys(Lazy.Mode mode, Set<K> keys,
                                                                      Function<? super K, ? extends V> computingFunction) {
         // The input set is not empty
         final Class<E> enumType = ((E) keys.iterator().next()).getDeclaringClass();
@@ -987,7 +1003,7 @@ final class LazyCollections {
         }
         final int backingSize = max - min + 1;
         final IntPredicate member = ImmutableBitSetPredicate.of(bitSet);
-        return (Map<K, V>) new LazyEnumMap<>(policy, (Set<E>) keys, enumType, min, backingSize, member,
+        return (Map<K, V>) new LazyEnumMap<>(mode, (Set<E>) keys, enumType, min, backingSize, member,
                 (Function<E, V>) computingFunction);
     }
 

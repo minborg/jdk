@@ -146,6 +146,21 @@ public class VarHandleTestAccessFloat extends VarHandleBaseTest {
     }
 
     @Test
+    public void testStableReads() {
+        assertEquals(1.0f, (float) vhFinalField.getStable(this));
+        assertEquals(1.0f, (float) vhFinalField.getStableAcquire(this));
+        assertEquals(1.0f, (float) vhStaticFinalField.getStable());
+        assertEquals(1.0f, (float) vhStaticFinalField.getStableAcquire());
+
+        float[] array = new float[2];
+        assertEquals(array[1], (float) vhArray.getStable(array, 1));
+        assertEquals(array[1], (float) vhArray.getStableAcquire(array, 1));
+        array[1] = 1.0f;
+        assertEquals(1.0f, (float) vhArray.getStable(array, 1));
+        assertEquals(1.0f, (float) vhArray.getStableAcquire(array, 1));
+    }
+
+    @Test
     public void testEquals() {
         VarHandle[] vhs1 = allocate(true);
         VarHandle[] vhs2 = allocate(true);

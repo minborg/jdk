@@ -23,24 +23,20 @@
 
 /*
  * @test
- * @summary None of the andThen overloads can narrow the final stage's result from Number to Integer
+ * @summary An instance field initializer with an Integer result cannot use a long token
  * @enablePreview
- * @compile/fail/ref=NarrowedCompositionResult.out -XDrawDiagnostics NarrowedCompositionResult.java
+ * @compile/fail/ref=MismatchedFieldToken.out -XDrawDiagnostics MismatchedFieldToken.java
  */
 
-import java.util.LazyInitializers.ArrayElements;
-import java.util.LazyInitializers.OfArray;
-import java.util.LazyInitializers.OfScalar;
+import java.lang.invoke.ReflectiveAccessOnly;
+import java.util.LazyFieldInitializer;
 
-class NarrowedCompositionResult {
-    static <T, U> void rejectNarrowing(OfScalar<T, Void, U> scalar,
-                                       OfArray<T, Void, U> array,
-                                       OfScalar<U, Void, Number> finalScalar,
-                                       OfArray<U, Void, Number> finalArray,
-                                       ArrayElements<U, Void, Number> elements) {
-        OfScalar<T, Void, Integer> scalarThenScalar = scalar.andThen(finalScalar);
-        OfArray<T, Void, Integer> scalarThenArray = scalar.andThen(finalArray);
-        OfArray<T, Void, Integer> scalarThenElements = scalar.andThen(elements);
-        OfArray<T, Void, Integer> arrayThenScalar = array.andThen(finalScalar);
+class MismatchedFieldToken {
+    @ReflectiveAccessOnly
+    private long value;
+
+    LazyFieldInitializer<MismatchedFieldToken, Integer> initializer() {
+        return LazyFieldInitializer.of(MismatchedFieldToken.class, long.class,
+                "value", _ -> 1);
     }
 }

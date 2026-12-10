@@ -31,9 +31,9 @@
 
 import java.lang.classfile.Attribute;
 import java.lang.invoke.ReflectiveAccessOnly;
-import java.util.LazyInitializers;
-import java.util.LazyInitializers.OfScalar;
+import java.util.LazyFieldInitializer;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicReference;
 
 import org.junit.jupiter.api.Test;
 
@@ -70,33 +70,36 @@ public class ScalarFieldTypeValidation {
     }
 
     private static void checkPrimitiveFields(Class<?> token, Class<? extends Exception> expected) {
-        assertThrows(expected, () -> LazyInitializers.ofField(
-                Fields.class, token, "value", Void.class, (_, _) -> unexpectedComputation()),
+        assertThrows(expected, () -> LazyFieldInitializer.of(
+                Fields.class, token, "value", _ -> unexpectedComputation()),
                 token.getTypeName());
-        assertThrows(expected, () -> LazyInitializers.ofStaticField(
-                Fields.class, token, "staticValue", Void.class, (_, _) -> unexpectedComputation()),
+        assertThrows(expected, () -> LazyFieldInitializer.ofStatic(
+                Fields.class, token, "staticValue", () -> unexpectedComputation()),
                 token.getTypeName());
     }
 
     @Test
     void erasedTokenForParameterizedResult() {
-        OfScalar<Fields, Void, List<Attribute<?>>> instance = LazyInitializers.ofField(
-                Fields.class, List.class, "attributes", Void.class, (_, _) -> List.of());
-        assertEquals(List.of(), instance.getOrCompute(new Fields(), null));
-        OfScalar<Void, Void, List<Attribute<?>>> initializer = LazyInitializers.ofStaticField(
-                Fields.class, List.class, "staticAttributes", Void.class, (_, _) -> List.of());
+        LazyFieldInitializer<Fields, List<Attribute<?>>> instance = LazyFieldInitializer.of(
+                Fields.class, List.class, "attributes", _ -> List.of());
+        assertEquals(List.of(), instance.getOrCompute(new Fields()));
+        LazyFieldInitializer<Void, List<Attribute<?>>> initializer = LazyFieldInitializer.ofStatic(
+                Fields.class, List.class, "staticAttributes", () -> List.of());
         assertEquals(List.of(), initializer.getOrCompute(null));
         assertEquals(List.of(), initializer.get(null).orElseThrow());
     }
 
     @Test
     void staticReferenceCandidatesUseDeclaredFieldType() {
-        OfScalar<Void, Object, Object> initializer = LazyInitializers.ofStaticField(
-                Fields.class, Object.class, "text", Object.class, (_, candidate) -> candidate);
-        assertThrows(ClassCastException.class, () -> initializer.getOrCompute(null, 42));
+        var candidate = new AtomicReference<Object>(42);
+        var initializer = LazyFieldInitializer.ofStatic(
+                Fields.class, Object.class, "text", candidate::get);
+        assertThrows(ClassCastException.class, () -> initializer.getOrCompute(null));
+        candidate.set(null);
         assertThrows(IllegalArgumentException.class, () -> initializer.getOrCompute(null));
         assertTrue(initializer.get(null).isEmpty());
-        assertEquals("valid", initializer.getOrCompute(null, "valid"));
+        candidate.set("valid");
+        assertEquals("valid", initializer.getOrCompute(null));
         assertEquals("valid", initializer.get(null).orElseThrow());
     }
 

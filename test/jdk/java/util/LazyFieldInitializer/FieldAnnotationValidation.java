@@ -30,7 +30,7 @@
 
 import java.lang.invoke.ReflectiveAccessOnly;
 import java.lang.invoke.ReflectiveAccessOnly.Scope;
-import java.util.LazyInitializers;
+import java.util.LazyFieldInitializer;
 
 import org.junit.jupiter.api.Test;
 
@@ -96,12 +96,11 @@ public class FieldAnnotationValidation {
     }
 
     private static <T> void acceptsInstance(Class<T> owner, Class<?> type, String name) {
-        LazyInitializers.ofField(owner, type, name, Void.class, (_, _) -> unexpectedComputation());
+        LazyFieldInitializer.of(owner, type, name, _ -> unexpectedComputation());
     }
 
     private static void acceptsStatic(Class<?> owner, String name) {
-        var initializer = LazyInitializers.ofStaticField(owner, String.class, name,
-                Void.class, (_, _) -> "Some value");
+        var initializer = LazyFieldInitializer.ofStatic(owner, String.class, name, () -> "Some value");
         assertTrue(initializer.get(null).isEmpty());
         String installed = initializer.getOrCompute(null);
         assertEquals("Some value", installed);
@@ -110,14 +109,13 @@ public class FieldAnnotationValidation {
 
     private static <T> void rejectsInstance(Class<T> owner, Class<?> type, String name) {
         assertThrows(IllegalArgumentException.class, () ->
-                LazyInitializers.ofField(owner, type, name, Void.class,
-                        (_, _) -> unexpectedComputation()));
+                LazyFieldInitializer.of(owner, type, name,
+                        _ -> unexpectedComputation()));
     }
 
     private static <V> void rejectsStatic(Class<?> owner, Class<V> type, String name) {
         assertThrows(IllegalArgumentException.class, () ->
-                LazyInitializers.ofStaticField(owner, type, name, Void.class,
-                        (_, _) -> unexpectedComputation()));
+                LazyFieldInitializer.ofStatic(owner, type, name, () -> unexpectedComputation()));
     }
 
     private static <V> V unexpectedComputation() {

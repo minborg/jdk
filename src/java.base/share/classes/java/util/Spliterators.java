@@ -1829,6 +1829,8 @@ public final class Spliterators {
         static final int MAX_BATCH = 1 << 25;  // max batch array size;
         private final Collection<? extends T> collection; // null OK
         private Iterator<? extends T> it;
+        private boolean binding;
+        private BufferedPrefix prefix;
         private final int characteristics;
         private long est;             // size estimate
         private int batch;            // batch size for splits
@@ -1886,6 +1888,59 @@ public final class Spliterators {
             this.characteristics = characteristics & ~(Spliterator.SIZED | Spliterator.SUBSIZED);
         }
 
+        private void bind() {
+            if (it == null) {
+                boolean wasBinding = binding;
+                binding = true;
+                try {
+                    Iterator<? extends T> candidate = collection.iterator();
+                    long size = collection.size();
+                    // A nested call may already have bound and advanced this spliterator.
+                    if (it == null) {
+                        est = size;
+                        it = candidate;
+                    }
+                } finally {
+                    binding = wasBinding;
+                }
+            }
+        }
+
+        // A failed split puts the filled part of its batch back before the remaining elements.
+        private static final class BufferedPrefix {
+            final Object[] elements;
+            final int count;
+            final BufferedPrefix remaining;
+            int index;
+
+            BufferedPrefix(Object[] elements, int count, BufferedPrefix remaining) {
+                this.elements = elements;
+                this.count = count;
+                this.remaining = remaining;
+            }
+        }
+
+        private boolean hasNext() {
+            if (prefix != null || it.hasNext()) {
+                return true;
+            }
+            // Testing the underlying iterator may itself have restored a prefix.
+            return prefix != null;
+        }
+
+        @SuppressWarnings("unchecked")
+        private T next() {
+            BufferedPrefix p = prefix;
+            if (p == null) {
+                return it.next();
+            }
+            T element = (T) p.elements[p.index++];
+            if (p.index == p.count) {
+                prefix = p.remaining;
+            }
+            return element;
+        }
+
         @Override
         public Spliterator<T> trySplit() {
             /*
@@ -1901,15 +1956,9 @@ public final class Spliterators {
              * O(sqrt(#elements)) splits, allowing O(sqrt(#cores))
              * potential speedup.
              */
-            Iterator<? extends T> i;
-            long s;
-            if ((i = it) == null) {
-                i = it = collection.iterator();
-                s = est = (long) collection.size();
-            }
-            else
-                s = est;
-            if (s > 1 && i.hasNext()) {
+            bind();
+            long s = est;
+            if (s > 1 && hasNext()) {
                 int n = batch + BATCH_UNIT;
                 if (n > s)
                     n = (int) s;
@@ -1917,7 +1966,17 @@ public final class Spliterators {
                     n = MAX_BATCH;
                 Object[] a = new Object[n];
                 int j = 0;
-                do { a[j] = i.next(); } while (++j < n && i.hasNext());
+                try {
+                    do {
+                        a[j] = next();
+                        ++j;
+                    } while (j < n && hasNext());
+                } catch (Throwable failure) {
+                    if (j > 0) {
+                        prefix = new BufferedPrefix(a, j, prefix);
+                    }
+                    throw failure;
+                }
                 batch = j;
                 if (est != Long.MAX_VALUE) {
                     est -= j;
@@ -1929,25 +1988,15 @@ public final class Spliterators {
         }
 
         @Override
-        public void forEachRemaining(Consumer<? super T> action) {
-            if (action == null) throw new NullPointerException();
-            Iterator<? extends T> i;
-            if ((i = it) == null) {
-                i = it = collection.iterator();
-                est = (long)collection.size();
-            }
-            i.forEachRemaining(action);
-        }
-
-        @Override
         public boolean tryAdvance(Consumer<? super T> action) {
             if (action == null) throw new NullPointerException();
-            if (it == null) {
-                it = collection.iterator();
-                est = (long) collection.size();
-            }
-            if (it.hasNext()) {
-                action.accept(it.next());
+            bind();
+            if (hasNext()) {
+                T element = next();
+                if (binding && est > 0) {
+                    --est;
+                }
+                action.accept(element);
                 return true;
             }
             return false;
@@ -1955,10 +2004,7 @@ public final class Spliterators {
 
         @Override
         public long estimateSize() {
-            if (it == null) {
-                it = collection.iterator();
-                return est = (long)collection.size();
-            }
+            bind();
             return est;
         }
 

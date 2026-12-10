@@ -146,6 +146,21 @@ public class VarHandleTestAccessShort extends VarHandleBaseTest {
     }
 
     @Test
+    public void testStableReads() {
+        assertEquals((short)0x0123, (short) vhFinalField.getStable(this));
+        assertEquals((short)0x0123, (short) vhFinalField.getStableAcquire(this));
+        assertEquals((short)0x0123, (short) vhStaticFinalField.getStable());
+        assertEquals((short)0x0123, (short) vhStaticFinalField.getStableAcquire());
+
+        short[] array = new short[2];
+        assertEquals(array[1], (short) vhArray.getStable(array, 1));
+        assertEquals(array[1], (short) vhArray.getStableAcquire(array, 1));
+        array[1] = (short)0x0123;
+        assertEquals((short)0x0123, (short) vhArray.getStable(array, 1));
+        assertEquals((short)0x0123, (short) vhArray.getStableAcquire(array, 1));
+    }
+
+    @Test
     public void testEquals() {
         VarHandle[] vhs1 = allocate(true);
         VarHandle[] vhs2 = allocate(true);

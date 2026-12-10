@@ -32,11 +32,10 @@ import java.lang.classfile.constantpool.ConstantPoolException;
 import java.lang.classfile.constantpool.LoadableConstantEntry;
 import java.lang.classfile.constantpool.PoolEntry;
 import java.lang.classfile.constantpool.Utf8Entry;
-import java.lang.invoke.ReflectiveAccessOnly;
-import java.lang.invoke.ReflectiveAccessOnly.Scope;
+import java.lang.invoke.MethodHandles;
+import java.lang.invoke.VarHandle;
 import java.util.ArrayList;
 import java.util.Arrays;
-import java.util.LazyInitializers;
 import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
@@ -62,7 +61,6 @@ public final class ClassReaderImpl
 
     final ClassFileImpl context;
     final int interfacesPos;
-    @ReflectiveAccessOnly(Scope.ELEMENTS)
     private final PoolEntry[] cp;
 
     private ClassModel containedClass;
@@ -380,18 +378,25 @@ public final class ClassReaderImpl
         if (index <= 0 || index >= constantPoolCount) {
             throw new ConstantPoolException("Bad CP index: " + index);
         }
-        return checkType(EntryCache.ENTRIES.getOrCompute(this, index, cls), index, cls);
+        PoolEntry entry = cachedEntry(index);
+        if (entry == null) {
+            PoolEntry candidate = inflateEntry(index, cls);
+            if (EntryCache.ENTRIES.compareAndExchangeRelease(cp, index, null, candidate) == null) {
+                entry = candidate;
+            } else {
+                entry = cachedEntry(index);
+            }
+        }
+        return checkType(entry, index, cls);
     }
 
     // Used by SplitConstantPool when indexing only the entries already inflated.
     PoolEntry cachedEntry(int index) {
-        return EntryCache.ENTRIES.get(this, index).orElse(null);
+        return (PoolEntry) EntryCache.ENTRIES.getAcquire(cp, index);
     }
 
     private static final class EntryCache {
-        static final LazyInitializers.OfArray<ClassReaderImpl, Class<?>, PoolEntry> ENTRIES =
-                LazyInitializers.ofArrayField(ClassReaderImpl.class, PoolEntry.class, "cp",
-                        Class.class, ClassReaderImpl::inflateEntry);
+        static final VarHandle ENTRIES = MethodHandles.arrayElementVarHandle(PoolEntry[].class);
     }
 
     private PoolEntry inflateEntry(int index, Class<?> cls) {

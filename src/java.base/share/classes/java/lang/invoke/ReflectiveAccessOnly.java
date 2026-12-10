@@ -30,7 +30,7 @@ import java.lang.annotation.ElementType;
 import java.lang.annotation.Retention;
 import java.lang.annotation.RetentionPolicy;
 import java.lang.annotation.Target;
-import java.util.LazyInitializers;
+import java.util.LazyFieldInitializer;
 
 import jdk.internal.javac.PreviewFeature;
 
@@ -38,7 +38,8 @@ import jdk.internal.javac.PreviewFeature;
  * Indicates that a field, a method, or the elements of an array stored in the
  * field or returned by the method are intended for reflective or other indirect
  * access. For example, a {@link MethodHandle} can invoke a method, and a
- * {@link VarHandle} or {@link LazyInitializers} can access a field or array element.
+ * {@link VarHandle} can access a field or array element, and a
+ * {@link LazyFieldInitializer} can initialize a field.
  * <p>
  * The default {@linkplain #value() scope}, {@link Scope#DECLARATION}, restricts
  * direct access to the annotated field or method. Client code must not read or

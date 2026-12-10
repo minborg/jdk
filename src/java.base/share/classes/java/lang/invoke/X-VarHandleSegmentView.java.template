@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2019, 2025, Oracle and/or its affiliates. All rights reserved.
+ * Copyright (c) 2019, 2026, Oracle and/or its affiliates. All rights reserved.
  * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
  *
  * This code is free software; you can redistribute it and/or modify it
@@ -81,6 +81,28 @@ import static java.lang.invoke.SegmentVarHandle.*;
                 handle.be);
 #end[ByteOrBoolean]
 #end[floatingPoint]
+    }
+
+    @ForceInline
+    static $type$ getStable(VarHandle ob, Object obb, long base) {
+        return getStable(ob, obb, base, ((SegmentVarHandle) ob).offset);
+    }
+
+    @ForceInline
+    static $type$ getStable(VarHandle ob, Object obb, long base, long offset) {
+        SegmentVarHandle handle = (SegmentVarHandle)ob;
+        AbstractMemorySegmentImpl bb = handle.checkSegment(obb, base, true);
+#if[ByteOrBoolean]
+        return SCOPED_MEMORY_ACCESS.get$RawType$Stable(bb.sessionImpl(),
+                bb.unsafeGetBase(),
+                offset(bb, base, offset)){#if[boolean]? != 0};
+#else[ByteOrBoolean]
+        $rawType$ bits = SCOPED_MEMORY_ACCESS.get$RawType$UnalignedStable(bb.sessionImpl(),
+                bb.unsafeGetBase(),
+                offset(bb, base, offset),
+                handle.be);
+        return {#if[floatingPoint]?$Type$.$rawType$BitsTo$Type$(bits):bits};
+#end[ByteOrBoolean]
     }
 
     @ForceInline
@@ -204,6 +226,21 @@ final class VarHandleSegmentAs$Type$sAligned extends VarHandleSegmentAs$Type$s {
         AbstractMemorySegmentImpl bb = handle.checkSegment(obb, base, true);
         return convEndian(handle.be,
                           SCOPED_MEMORY_ACCESS.get$RawType$Acquire(bb.sessionImpl(),
+                                  bb.unsafeGetBase(),
+                                  offset(bb, base, offset)));
+    }
+
+    @ForceInline
+    static $type$ getStableAcquire(VarHandle ob, Object obb, long base) {
+        return getStableAcquire(ob, obb, base, ((SegmentVarHandle) ob).offset);
+    }
+
+    @ForceInline
+    static $type$ getStableAcquire(VarHandle ob, Object obb, long base, long offset) {
+        SegmentVarHandle handle = (SegmentVarHandle)ob;
+        AbstractMemorySegmentImpl bb = handle.checkSegment(obb, base, true);
+        return convEndian(handle.be,
+                          SCOPED_MEMORY_ACCESS.get$RawType$StableAcquire(bb.sessionImpl(),
                                   bb.unsafeGetBase(),
                                   offset(bb, base, offset)));
     }

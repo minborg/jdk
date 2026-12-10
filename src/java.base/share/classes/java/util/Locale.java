@@ -1635,10 +1635,10 @@ public final class Locale implements Cloneable, Serializable {
      */
     @ForceInline
     public String toLanguageTag() {
-        return LanguageTagCache.INITIALIZER.getOrCompute(this, null);
+        return LanguageTagCache.INITIALIZER.getOrCompute(this);
     }
 
-    private String computeLanguageTag(Void unused) {
+    private String computeLanguageTag() {
         LanguageTag tag = LanguageTag.parseLocale(baseLocale, localeExtensions);
         StringBuilder bldr = new StringBuilder();
 
@@ -2326,8 +2326,8 @@ public final class Locale implements Cloneable, Serializable {
 
     // Defer initializer lookup until a language tag is requested.
     private static final class LanguageTagCache {
-        static final LazyInitializers.OfScalar<Locale, Void, String> INITIALIZER =
-                LazyInitializers.ofField(Locale.class, String.class, "languageTag", Void.class,
+        static final LazyFieldInitializer<Locale, String> INITIALIZER =
+                LazyFieldInitializer.of(Locale.class, String.class, "languageTag",
                         Locale::computeLanguageTag);
     }
 

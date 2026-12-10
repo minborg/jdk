@@ -2756,6 +2756,126 @@ public final class Unsafe {
         return getDoubleVolatile(o, offset);
     }
 
+    /** Stable read with the memory effects of {@link #getReference(Object, long)}. */
+    @ForceInline
+    public final Object getReferenceStable(Object o, long offset) {
+        return getReference(o, offset);
+    }
+
+    /** Stable read with the memory effects of {@link #getReferenceAcquire(Object, long)}. */
+    @ForceInline
+    public final Object getReferenceStableAcquire(Object o, long offset) {
+        return getReferenceAcquire(o, offset);
+    }
+
+    /** Stable read with the memory effects of {@link #getFlatValue(Object, long, int, Class)}. */
+    @ForceInline
+    public final <V> V getFlatValueStable(Object o, long offset, int layout, Class<?> valueType) {
+        return getFlatValue(o, offset, layout, valueType);
+    }
+
+    /** Stable read with the memory effects of {@link #getFlatValueAcquire(Object, long, int, Class)}. */
+    @ForceInline
+    public final Object getFlatValueStableAcquire(Object o, long offset, int layout, Class<?> valueType) {
+        return getFlatValueAcquire(o, offset, layout, valueType);
+    }
+
+    /** Stable read with the memory effects of {@link #getBoolean(Object, long)}. */
+    @ForceInline
+    public final boolean getBooleanStable(Object o, long offset) {
+        return getBoolean(o, offset);
+    }
+
+    /** Stable read with the memory effects of {@link #getBooleanAcquire(Object, long)}. */
+    @ForceInline
+    public final boolean getBooleanStableAcquire(Object o, long offset) {
+        return getBooleanAcquire(o, offset);
+    }
+
+    /** Stable read with the memory effects of {@link #getByte(Object, long)}. */
+    @ForceInline
+    public final byte getByteStable(Object o, long offset) {
+        return getByte(o, offset);
+    }
+
+    /** Stable read with the memory effects of {@link #getByteAcquire(Object, long)}. */
+    @ForceInline
+    public final byte getByteStableAcquire(Object o, long offset) {
+        return getByteAcquire(o, offset);
+    }
+
+    /** Stable read with the memory effects of {@link #getShort(Object, long)}. */
+    @ForceInline
+    public final short getShortStable(Object o, long offset) {
+        return getShort(o, offset);
+    }
+
+    /** Stable read with the memory effects of {@link #getShortAcquire(Object, long)}. */
+    @ForceInline
+    public final short getShortStableAcquire(Object o, long offset) {
+        return getShortAcquire(o, offset);
+    }
+
+    /** Stable read with the memory effects of {@link #getChar(Object, long)}. */
+    @ForceInline
+    public final char getCharStable(Object o, long offset) {
+        return getChar(o, offset);
+    }
+
+    /** Stable read with the memory effects of {@link #getCharAcquire(Object, long)}. */
+    @ForceInline
+    public final char getCharStableAcquire(Object o, long offset) {
+        return getCharAcquire(o, offset);
+    }
+
+    /** Stable read with the memory effects of {@link #getInt(Object, long)}. */
+    @ForceInline
+    public final int getIntStable(Object o, long offset) {
+        return getInt(o, offset);
+    }
+
+    /** Stable read with the memory effects of {@link #getIntAcquire(Object, long)}. */
+    @ForceInline
+    public final int getIntStableAcquire(Object o, long offset) {
+        return getIntAcquire(o, offset);
+    }
+
+    /** Stable read with the memory effects of {@link #getFloat(Object, long)}. */
+    @ForceInline
+    public final float getFloatStable(Object o, long offset) {
+        return getFloat(o, offset);
+    }
+
+    /** Stable read with the memory effects of {@link #getFloatAcquire(Object, long)}. */
+    @ForceInline
+    public final float getFloatStableAcquire(Object o, long offset) {
+        return getFloatAcquire(o, offset);
+    }
+
+    /** Stable read with the memory effects of {@link #getLong(Object, long)}. */
+    @ForceInline
+    public final long getLongStable(Object o, long offset) {
+        return getLong(o, offset);
+    }
+
+    /** Stable read with the memory effects of {@link #getLongAcquire(Object, long)}. */
+    @ForceInline
+    public final long getLongStableAcquire(Object o, long offset) {
+        return getLongAcquire(o, offset);
+    }
+
+    /** Stable read with the memory effects of {@link #getDouble(Object, long)}. */
+    @ForceInline
+    public final double getDoubleStable(Object o, long offset) {
+        return getDouble(o, offset);
+    }
+
+    /** Stable read with the memory effects of {@link #getDoubleAcquire(Object, long)}. */
+    @ForceInline
+    public final double getDoubleStableAcquire(Object o, long offset) {
+        return getDoubleAcquire(o, offset);
+    }
+
     /*
      * Versions of {@link #putReferenceVolatile(Object, long, Object)}
      * that do not guarantee immediate visibility of the store to
@@ -4254,6 +4374,12 @@ public final class Unsafe {
         return convEndian(bigEndian, getLongUnaligned(o, offset));
     }
 
+    /** Stable read with the memory effects of {@link #getLongUnaligned(Object, long, boolean)}. */
+    @ForceInline
+    public final long getLongUnalignedStable(Object o, long offset, boolean bigEndian) {
+        return getLongUnaligned(o, offset, bigEndian);
+    }
+
     /** @see #getLongUnaligned(Object, long) */
     @IntrinsicCandidate
     public final int getIntUnaligned(Object o, long offset) {
@@ -4274,6 +4400,12 @@ public final class Unsafe {
         return convEndian(bigEndian, getIntUnaligned(o, offset));
     }
 
+    /** Stable read with the memory effects of {@link #getIntUnaligned(Object, long, boolean)}. */
+    @ForceInline
+    public final int getIntUnalignedStable(Object o, long offset, boolean bigEndian) {
+        return getIntUnaligned(o, offset, bigEndian);
+    }
+
     /** @see #getLongUnaligned(Object, long) */
     @IntrinsicCandidate
     public final short getShortUnaligned(Object o, long offset) {
@@ -4287,6 +4419,12 @@ public final class Unsafe {
     /** @see #getLongUnaligned(Object, long, boolean) */
     public final short getShortUnaligned(Object o, long offset, boolean bigEndian) {
         return convEndian(bigEndian, getShortUnaligned(o, offset));
+    }
+
+    /** Stable read with the memory effects of {@link #getShortUnaligned(Object, long, boolean)}. */
+    @ForceInline
+    public final short getShortUnalignedStable(Object o, long offset, boolean bigEndian) {
+        return getShortUnaligned(o, offset, bigEndian);
     }
 
     /** @see #getLongUnaligned(Object, long) */
@@ -4303,6 +4441,12 @@ public final class Unsafe {
     /** @see #getLongUnaligned(Object, long, boolean) */
     public final char getCharUnaligned(Object o, long offset, boolean bigEndian) {
         return convEndian(bigEndian, getCharUnaligned(o, offset));
+    }
+
+    /** Stable read with the memory effects of {@link #getCharUnaligned(Object, long, boolean)}. */
+    @ForceInline
+    public final char getCharUnalignedStable(Object o, long offset, boolean bigEndian) {
+        return getCharUnaligned(o, offset, bigEndian);
     }
 
     /**

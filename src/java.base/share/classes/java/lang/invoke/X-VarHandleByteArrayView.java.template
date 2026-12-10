@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2015, 2024, Oracle and/or its affiliates. All rights reserved.
+ * Copyright (c) 2015, 2026, Oracle and/or its affiliates. All rights reserved.
  * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
  *
  * This code is free software; you can redistribute it and/or modify it
@@ -134,6 +134,16 @@ final class VarHandleByteArrayAs$Type$s extends VarHandleByteArrayBase {
         }
 
         @ForceInline
+        static $type$ getStable(VarHandle ob, Object oba, int index) {
+            ArrayHandle handle = (ArrayHandle)ob;
+            byte[] ba = (byte[]) oba;
+            $rawType$ bits = UNSAFE.get$RawType$UnalignedStable(ba,
+                    ((long) index(ba, index)) + Unsafe.ARRAY_BYTE_BASE_OFFSET,
+                    handle.be);
+            return {#if[floatingPoint]?$Type$.$rawType$BitsTo$Type$(bits):bits};
+        }
+
+        @ForceInline
         static void set(VarHandle ob, Object oba, int index, $type$ value) {
             ArrayHandle handle = (ArrayHandle)ob;
             byte[] ba = (byte[]) oba;
@@ -240,6 +250,17 @@ final class VarHandleByteArrayAs$Type$s extends VarHandleByteArrayBase {
         }
 
         @ForceInline
+        static $type$ getStable(VarHandle ob, Object obb, int index) {
+            ByteBufferHandle handle = (ByteBufferHandle)ob;
+            ByteBuffer bb = (ByteBuffer) Objects.requireNonNull(obb);
+            $rawType$ bits = SCOPED_MEMORY_ACCESS.get$RawType$UnalignedStable(session(bb),
+                    UNSAFE.getReference(bb, BYTE_BUFFER_HB),
+                    ((long) index(bb, index)) + UNSAFE.getLong(bb, BUFFER_ADDRESS),
+                    handle.be);
+            return {#if[floatingPoint]?$Type$.$rawType$BitsTo$Type$(bits):bits};
+        }
+
+        @ForceInline
         static void set(VarHandle ob, Object obb, int index, $type$ value) {
             ByteBufferHandle handle = (ByteBufferHandle)ob;
             ByteBuffer bb = (ByteBuffer) Objects.requireNonNull(obb);
@@ -284,6 +305,16 @@ final class VarHandleByteArrayAs$Type$s extends VarHandleByteArrayBase {
             ByteBuffer bb = (ByteBuffer) Objects.requireNonNull(obb);
             return convEndian(handle.be,
                               SCOPED_MEMORY_ACCESS.get$RawType$Acquire(session(bb),
+                                      checkNullHeapBase(UNSAFE.getReference(bb, BYTE_BUFFER_HB)),
+                                      address(bb, index(bb, index))));
+        }
+
+        @ForceInline
+        static $type$ getStableAcquire(VarHandle ob, Object obb, int index) {
+            ByteBufferHandle handle = (ByteBufferHandle)ob;
+            ByteBuffer bb = (ByteBuffer) Objects.requireNonNull(obb);
+            return convEndian(handle.be,
+                              SCOPED_MEMORY_ACCESS.get$RawType$StableAcquire(session(bb),
                                       checkNullHeapBase(UNSAFE.getReference(bb, BYTE_BUFFER_HB)),
                                       address(bb, index(bb, index))));
         }

@@ -4267,9 +4267,13 @@ return mh1;
      * or greater than the {@code byte[]} array length minus the size (in bytes)
      * of {@code T}.
      * <p>
-     * Only plain {@linkplain VarHandle.AccessMode#GET get} and {@linkplain VarHandle.AccessMode#SET set}
-     * access modes are supported by the returned var handle. For all other access modes, an
-     * {@link UnsupportedOperationException} will be thrown.
+     * The returned VarHandle supports the plain access modes
+     * {@linkplain VarHandle.AccessMode#GET get},
+     * {@linkplain VarHandle.AccessMode#GET_STABLE getStable}, and
+     * {@linkplain VarHandle.AccessMode#SET set}. Unaligned reads and writes can
+     * tear, so a read concurrent with a write can observe a mixture of old and
+     * new bytes. For all other access modes, an {@link UnsupportedOperationException}
+     * will be thrown.
      *
      * @apiNote if access modes other than plain access are required, clients should
      * consider using off-heap memory through
@@ -4324,25 +4328,31 @@ return mh1;
      * or greater than the {@code ByteBuffer} limit minus the size (in bytes) of
      * {@code T}.
      * <p>
-     * For heap byte buffers, access is always unaligned. As a result, only the plain
-     * {@linkplain VarHandle.AccessMode#GET get}
-     * and {@linkplain VarHandle.AccessMode#SET set} access modes are supported by the
-     * returned var handle. For all other access modes, an {@link IllegalStateException}
-     * will be thrown.
+     * Heap byte buffers are treated as unaligned. The only access modes that can
+     * be used with a heap byte buffer are
+     * {@linkplain VarHandle.AccessMode#GET get},
+     * {@linkplain VarHandle.AccessMode#GET_STABLE getStable}, and, for a writable
+     * buffer, {@linkplain VarHandle.AccessMode#SET set}. These unaligned reads and
+     * writes can tear, so a read concurrent with a write can observe a mixture of
+     * old and new bytes. The returned VarHandle supports both
+     * {@linkplain VarHandle.AccessMode#GET_ACQUIRE getAcquire} and
+     * {@linkplain VarHandle.AccessMode#GET_STABLE_ACQUIRE getStableAcquire}.
+     * Invoking either on a heap byte buffer throws {@link IllegalStateException},
+     * as does invoking any other supported mode that requires aligned access.
      * <p>
      * For direct buffers only, access of bytes at an index may be aligned or misaligned for {@code T},
      * with respect to the underlying memory address, {@code A} say, associated
      * with the {@code ByteBuffer} and index.
      * If access is misaligned then access for anything other than the
-     * {@code get} and {@code set} access modes will result in an
+     * {@code get}, {@code getStable}, and {@code set} access modes will result in an
      * {@code IllegalStateException}.  In such cases atomic access is only
      * guaranteed with respect to the largest power of two that divides the GCD
      * of {@code A} and the size (in bytes) of {@code T}.
      * If access is aligned then following access modes are supported and are
      * guaranteed to support atomic access:
      * <ul>
-     * <li>read write access modes for all {@code T}.  Access modes {@code get}
-     *     and {@code set} for {@code long} and {@code double} are supported but
+     * <li>read write access modes for all {@code T}.  Access modes {@code get},
+     *     {@code getStable}, and {@code set} for {@code long} and {@code double} are supported but
      *     have no atomicity guarantee, as described in Section {@jls 17.7} of
      *     <cite>The Java Language Specification</cite>.
      * <li>atomic update access modes for {@code int}, {@code long},
@@ -4357,15 +4367,12 @@ return mh1;
      *     numeric types for certain currently unsupported access modes.)
      * </ul>
      * <p>
-     * Misaligned access, and therefore atomicity guarantees, may be determined
-     * for a {@code ByteBuffer}, {@code bb} (direct or otherwise), an
-     * {@code index}, {@code T} and its corresponding boxed type,
-     * {@code T_BOX}, as follows:
+     * For a direct {@code ByteBuffer} {@code bb}, use
+     * {@link java.nio.ByteBuffer#alignmentOffset(int, int) alignmentOffset}
+     * to determine whether an access at {@code index} is misaligned for
+     * type {@code T}, whose boxed type is {@code T_BOX}.
      * <pre>{@code
-     * int sizeOfT = T_BOX.BYTES;  // size in bytes of T
-     * ByteBuffer bb = ...
-     * int misalignedAtIndex = bb.alignmentOffset(index, sizeOfT);
-     * boolean isMisaligned = misalignedAtIndex != 0;
+     * boolean isMisaligned = bb.alignmentOffset(index, T_BOX.BYTES) != 0;
      * }</pre>
      * <p>
      * If the variable type is {@code float} or {@code double} then atomic

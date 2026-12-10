@@ -106,8 +106,8 @@ public class TestAccessModes {
 
         static AccessModeKind of(AccessMode mode) {
             return switch (mode) {
-                case GET, SET -> PLAIN;
-                case GET_ACQUIRE, GET_OPAQUE, GET_VOLATILE, SET_VOLATILE,
+                case GET, GET_STABLE, SET -> PLAIN;
+                case GET_ACQUIRE, GET_STABLE_ACQUIRE, GET_OPAQUE, GET_VOLATILE, SET_VOLATILE,
                         SET_OPAQUE, SET_RELEASE -> READ_WRITE;
                 case GET_AND_SET, GET_AND_SET_ACQUIRE, GET_AND_SET_RELEASE,
                         WEAK_COMPARE_AND_SET, WEAK_COMPARE_AND_SET_RELEASE,

@@ -102,6 +102,10 @@ public class TestMemoryAccess {
                 }
                 return;
             }
+            MemorySegment readOnly = segment.asReadOnly();
+            Object value = handle.get(readOnly, 0L);
+            assertEquals(value, handle.getStable(readOnly, 0L));
+            assertEquals(value, handle.getStableAcquire(readOnly, 0L));
             try {
                 checker.check(handle, segment.asSlice(layout.byteSize()));
                 throw new AssertionError(); //not ok, out of bounds

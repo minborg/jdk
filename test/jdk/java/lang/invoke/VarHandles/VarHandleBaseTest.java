@@ -152,6 +152,8 @@ abstract class VarHandleBaseTest {
 
     enum TestAccessMode {
         GET(TestAccessType.GET),
+        GET_STABLE(TestAccessType.GET),
+        GET_STABLE_ACQUIRE(TestAccessType.GET),
         SET(TestAccessType.SET),
         GET_VOLATILE(TestAccessType.GET),
         SET_VOLATILE(TestAccessType.SET),

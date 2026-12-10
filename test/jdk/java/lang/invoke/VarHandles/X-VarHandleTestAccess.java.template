@@ -167,6 +167,21 @@ public class VarHandleTestAccess$Type$ extends VarHandleBaseTest {
     }
 
     @Test
+    public void testStableReads() {
+        assertEquals($value1$, ($type$) vhFinalField.getStable(this));
+        assertEquals($value1$, ($type$) vhFinalField.getStableAcquire(this));
+        assertEquals($value1$, ($type$) vhStaticFinalField.getStable());
+        assertEquals($value1$, ($type$) vhStaticFinalField.getStableAcquire());
+
+        $type$[] array = new $type$[2];
+        assertEquals(array[1], ($type$) vhArray.getStable(array, 1));
+        assertEquals(array[1], ($type$) vhArray.getStableAcquire(array, 1));
+        array[1] = $value1$;
+        assertEquals($value1$, ($type$) vhArray.getStable(array, 1));
+        assertEquals($value1$, ($type$) vhArray.getStableAcquire(array, 1));
+    }
+
+    @Test
     public void testEquals() {
         VarHandle[] vhs1 = allocate(true);
         VarHandle[] vhs2 = allocate(true);

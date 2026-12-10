@@ -31,7 +31,6 @@
  */
 
 import java.lang.invoke.ReflectiveAccessOnly;
-import java.util.LazyInitializers;
 import java.util.concurrent.Executors;
 import java.util.function.Supplier;
 
@@ -44,12 +43,14 @@ class UncoordinatedReferenceField {
     @ReflectiveAccessOnly
     private String text;
 
-    private static final UncoordinatedFieldInitializer<UncoordinatedReferenceField, Supplier<String>, String> TEXT =
-            UncoordinatedFieldInitializer.of(LazyInitializers.ofField(UncoordinatedReferenceField.class,
-                    String.class, "text", Supplier.class, (_, supplier) -> supplier.get()));
+    private static final UncoordinatedFieldInitializer<UncoordinatedReferenceField, String> CACHED =
+            UncoordinatedFieldInitializer.of(UncoordinatedReferenceField.class,
+                    String.class, "text", receiver -> fail("Already installed"));
 
     private String read(Supplier<String> supplier) {
-        return TEXT.getOrComputeUncoordinated(this, supplier);
+        var initializer = UncoordinatedFieldInitializer.of(UncoordinatedReferenceField.class,
+                String.class, "text", receiver -> supplier.get());
+        return initializer.getOrComputeUncoordinated(this);
     }
 
     @Test
@@ -60,7 +61,7 @@ class UncoordinatedReferenceField {
             return "outer";
         });
         assertEquals("inner", outer);
-        assertSame(outer, receiver.read(null));
+        assertSame(outer, CACHED.getOrComputeUncoordinated(receiver));
     }
 
     @Test
@@ -71,18 +72,17 @@ class UncoordinatedReferenceField {
             receiver.read(() -> "inner");
             throw failure;
         })));
-        assertEquals("inner", receiver.read(null));
+        assertEquals("inner", CACHED.getOrComputeUncoordinated(receiver));
     }
 
     @Test
     @SuppressWarnings({"rawtypes", "unchecked"})
-    void validatesReceiverAndOnlyChecksContextOnMiss() {
-        UncoordinatedFieldInitializer raw = TEXT;
-        assertThrows(NullPointerException.class, () -> raw.getOrComputeUncoordinated(null, 42));
-        assertThrows(ClassCastException.class, () -> raw.getOrComputeUncoordinated(new Object(), 42));
-        assertThrows(ClassCastException.class, () -> raw.getOrComputeUncoordinated(this, 42));
+    void validatesReceiver() {
+        UncoordinatedFieldInitializer raw = CACHED;
+        assertThrows(NullPointerException.class, () -> raw.getOrComputeUncoordinated(null));
+        assertThrows(ClassCastException.class, () -> raw.getOrComputeUncoordinated(new Object()));
         assertEquals("value", read(() -> "value"));
-        assertEquals("value", raw.getOrComputeUncoordinated(this, 42));
+        assertEquals("value", raw.getOrComputeUncoordinated(this));
     }
 
     @Test
@@ -91,7 +91,7 @@ class UncoordinatedReferenceField {
         assertThrows(IllegalArgumentException.class, () -> receiver.read(() -> null));
         try (var pool = Executors.newSingleThreadExecutor()) {
             var installed = pool.submit(() -> receiver.read(() -> new String("worker"))).get();
-            assertSame(installed, receiver.read(null));
+            assertSame(installed, CACHED.getOrComputeUncoordinated(receiver));
         }
     }
 
@@ -102,10 +102,9 @@ class UncoordinatedReferenceField {
 
     @Test
     void nullableValueClassStorage() {
-        UncoordinatedFieldInitializer<UncoordinatedReferenceField, Integer, Tag> init =
-                UncoordinatedFieldInitializer.of(LazyInitializers.ofField(UncoordinatedReferenceField.class,
-                        Tag.class, "tag", Integer.class, (_, i) -> new Tag(i)));
-        assertEquals(new Tag(7), init.getOrComputeUncoordinated(this, 7));
-        assertEquals(new Tag(7), init.getOrComputeUncoordinated(this, null));
+        var initializer = UncoordinatedFieldInitializer.of(UncoordinatedReferenceField.class,
+                Tag.class, "tag", receiver -> new Tag(7));
+        assertEquals(new Tag(7), initializer.getOrComputeUncoordinated(this));
+        assertEquals(new Tag(7), initializer.getOrComputeUncoordinated(this));
     }
 }

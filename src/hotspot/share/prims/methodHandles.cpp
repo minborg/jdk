@@ -1370,10 +1370,12 @@ static JNINativeMethod MH_methods[] = {
 static JNINativeMethod VH_methods[] = {
   // UnsupportedOperationException throwers
   {CC "get",                        CC "([" OBJ ")" OBJ,    FN_PTR(VH_UOE)},
+  {CC "getStable",                  CC "([" OBJ ")" OBJ,    FN_PTR(VH_UOE)},
   {CC "set",                        CC "([" OBJ ")V",       FN_PTR(VH_UOE)},
   {CC "getVolatile",                CC "([" OBJ ")" OBJ,    FN_PTR(VH_UOE)},
   {CC "setVolatile",                CC "([" OBJ ")V",       FN_PTR(VH_UOE)},
   {CC "getAcquire",                 CC "([" OBJ ")" OBJ,    FN_PTR(VH_UOE)},
+  {CC "getStableAcquire",           CC "([" OBJ ")" OBJ,    FN_PTR(VH_UOE)},
   {CC "setRelease",                 CC "([" OBJ ")V",       FN_PTR(VH_UOE)},
   {CC "getOpaque",                  CC "([" OBJ ")" OBJ,    FN_PTR(VH_UOE)},
   {CC "setOpaque",                  CC "([" OBJ ")V",       FN_PTR(VH_UOE)},

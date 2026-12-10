@@ -26,8 +26,7 @@
 package jdk.incubator.json.impl;
 
 import java.lang.invoke.ReflectiveAccessOnly;
-import java.util.LazyInitializers;
-import java.util.LazyInitializers.OfScalar;
+import java.util.LazyFieldInitializer;
 import java.util.OptionalDouble;
 import java.util.OptionalInt;
 import java.util.OptionalLong;
@@ -54,17 +53,17 @@ import jdk.incubator.json.JsonNumber;
  */
 public final class JsonNumberImpl implements JsonNumber, JsonValueSupport {
 
-    private static final OfScalar<JsonNumberImpl, Void, String> NUM_STRING =
-            LazyInitializers.ofField(JsonNumberImpl.class, String.class, "numString", Void.class,
+    private static final LazyFieldInitializer<JsonNumberImpl, String> NUM_STRING =
+            LazyFieldInitializer.of(JsonNumberImpl.class, String.class, "numString",
                     JsonNumberImpl::initNumString);
-    private static final OfScalar<JsonNumberImpl, Void, OptionalInt> NUM_INTEGER =
-            LazyInitializers.ofField(JsonNumberImpl.class, OptionalInt.class, "numInteger", Void.class,
+    private static final LazyFieldInitializer<JsonNumberImpl, OptionalInt> NUM_INTEGER =
+            LazyFieldInitializer.of(JsonNumberImpl.class, OptionalInt.class, "numInteger",
                     JsonNumberImpl::initNumInteger);
-    private static final OfScalar<JsonNumberImpl, Void, OptionalLong> NUM_LONG =
-            LazyInitializers.ofField(JsonNumberImpl.class, OptionalLong.class, "numLong", Void.class,
+    private static final LazyFieldInitializer<JsonNumberImpl, OptionalLong> NUM_LONG =
+            LazyFieldInitializer.of(JsonNumberImpl.class, OptionalLong.class, "numLong",
                     JsonNumberImpl::initNumLong);
-    private static final OfScalar<JsonNumberImpl, Void, OptionalDouble> NUM_DOUBLE =
-            LazyInitializers.ofField(JsonNumberImpl.class, OptionalDouble.class, "numDouble", Void.class,
+    private static final LazyFieldInitializer<JsonNumberImpl, OptionalDouble> NUM_DOUBLE =
+            LazyFieldInitializer.of(JsonNumberImpl.class, OptionalDouble.class, "numDouble",
                     JsonNumberImpl::initNumDouble);
 
     private final char[] doc;
@@ -94,19 +93,19 @@ public final class JsonNumberImpl implements JsonNumber, JsonValueSupport {
 
     @Override
     public int asInt() {
-        return NUM_INTEGER.getOrCompute(this, null).orElseThrow(() ->
+        return NUM_INTEGER.getOrCompute(this).orElseThrow(() ->
             Utils.composeError(this, this + " cannot be represented as an int."));
     }
 
     @Override
     public long asLong() {
-        return NUM_LONG.getOrCompute(this, null).orElseThrow(() ->
+        return NUM_LONG.getOrCompute(this).orElseThrow(() ->
                 Utils.composeError(this, this + " cannot be represented as a long."));
     }
 
     @Override
     public double asDouble() {
-        return NUM_DOUBLE.getOrCompute(this, null).orElseThrow(() ->
+        return NUM_DOUBLE.getOrCompute(this).orElseThrow(() ->
                 Utils.composeError(this, this + " cannot be represented as a double."));
     }
 
@@ -122,16 +121,16 @@ public final class JsonNumberImpl implements JsonNumber, JsonValueSupport {
 
     @Override
     public String toString() {
-        return NUM_STRING.getOrCompute(this, null);
+        return NUM_STRING.getOrCompute(this);
     }
 
-    private String initNumString(Void unused) {
+    private String initNumString() {
         return new String(doc, startOffset, endOffset - startOffset);
     }
 
-    private OptionalInt initNumInteger(Void unused) {
+    private OptionalInt initNumInteger() {
         try {
-            var value = NUM_LONG.getOrCompute(this, null);
+            var value = NUM_LONG.getOrCompute(this);
             return value.isPresent()
                 ? OptionalInt.of(Math.toIntExact(value.getAsLong()))
                 : OptionalInt.empty();
@@ -140,11 +139,11 @@ public final class JsonNumberImpl implements JsonNumber, JsonValueSupport {
         }
     }
 
-    private OptionalLong initNumLong(Void unused) {
+    private OptionalLong initNumLong() {
         try {
             if (decimalOffset == -1 && exponentOffset == -1) {
                 // Fast-path immediate parseable Long format
-                return OptionalLong.of(Long.parseLong(NUM_STRING.getOrCompute(this, null)));
+                return OptionalLong.of(Long.parseLong(NUM_STRING.getOrCompute(this)));
             } else {
                 // Decimal or exponent exists, derive value from
                 // following format -> sig * 10^power
@@ -203,8 +202,8 @@ public final class JsonNumberImpl implements JsonNumber, JsonValueSupport {
         return OptionalLong.empty();
     }
 
-    private OptionalDouble initNumDouble(Void unused) {
-        var db = Double.parseDouble(NUM_STRING.getOrCompute(this, null));
+    private OptionalDouble initNumDouble() {
+        var db = Double.parseDouble(NUM_STRING.getOrCompute(this));
         if (Double.isFinite(db)) {
             return OptionalDouble.of(db);
         }

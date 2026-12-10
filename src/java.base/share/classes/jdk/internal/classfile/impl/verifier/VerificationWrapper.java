@@ -38,7 +38,6 @@ import java.lang.classfile.constantpool.NameAndTypeEntry;
 import java.lang.constant.ClassDesc;
 import java.lang.invoke.ReflectiveAccessOnly;
 import java.lang.reflect.AccessFlag;
-import java.util.LazyInitializers;
 import java.util.LinkedList;
 import java.util.List;
 import java.util.stream.Collectors;
@@ -87,10 +86,9 @@ public final class VerificationWrapper {
     class MethodWrapper {
 
         // Each verification owns its wrappers and only reads the cached bytecode.
-        private static final UncoordinatedFieldInitializer<MethodWrapper, Void, byte[]> CODE =
-                UncoordinatedFieldInitializer.of(LazyInitializers.ofField(
-                        MethodWrapper.class, byte[].class, "code", Void.class,
-                        (method, _) -> method.c.codeArray()));
+        private static final UncoordinatedFieldInitializer<MethodWrapper, byte[]> CODE =
+                UncoordinatedFieldInitializer.of(MethodWrapper.class, byte[].class, "code",
+                        method -> method.c.codeArray());
 
         @ReflectiveAccessOnly
         private byte[] code;
@@ -153,7 +151,7 @@ public final class VerificationWrapper {
         }
 
         byte[] codeArray() {
-            return c == null ? null : CODE.getOrComputeUncoordinated(this, null);
+            return c == null ? null : CODE.getOrComputeUncoordinated(this);
         }
 
         List<int[]> exceptionTable() {

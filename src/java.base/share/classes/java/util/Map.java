@@ -146,7 +146,7 @@ import java.io.Serializable;
  * </ul>
  *
  * <p>For unmodifiable maps with lazily computed values, see
- * {@link Lazy#ofMap(Lazy.Policy, Set, Function) Lazy.ofMap}.
+ * {@link Lazy#ofMap(Lazy.Mode, Set, Function) Lazy.ofMap}.
  *
  * <p>This interface is a member of the
  * <a href="{@docRoot}/java.base/java/util/package-summary.html#CollectionsFramework">

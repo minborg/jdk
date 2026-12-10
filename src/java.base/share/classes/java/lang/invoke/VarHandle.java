@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2014, 2025, Oracle and/or its affiliates. All rights reserved.
+ * Copyright (c) 2014, 2026, Oracle and/or its affiliates. All rights reserved.
  * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
  *
  * This code is free software; you can redistribute it and/or modify it
@@ -113,7 +113,7 @@ import static java.lang.invoke.MethodHandleStatics.UNSAFE;
  * }</pre>
  *
  * <p>Access modes control atomicity and consistency properties.
- * <em>Plain</em> read ({@code get}) and write ({@code set})
+ * <em>Plain</em> read ({@code get}, {@code getStable}) and write ({@code set})
  * accesses are guaranteed to be bitwise atomic only for references
  * and for primitive values of at most 32 bits, and impose no observable
  * ordering constraints with respect to threads other than the
@@ -126,6 +126,38 @@ import static java.lang.invoke.MethodHandleStatics.UNSAFE;
  * <em>Volatile</em> operations are totally ordered with respect to
  * each other.
  *
+ * <p id="stable-reads">A <em>stable read</em> is intended for a storage location
+ * that initially holds its default value and may subsequently have a non-default
+ * value installed once. Stability applies to the location selected by the
+ * coordinates. For a variable containing a reference, it applies to the
+ * reference itself. After installation, the caller must ensure that no further
+ * write is made to the location during its lifetime, even a write of the same
+ * value. This requirement applies to writes by any means, including through
+ * aliases or by native code. For a view over a byte range, it applies to every
+ * byte occupied by the selected variable, including writes through overlapping
+ * views.
+ *
+ * <p>Once a non-default value has been fully installed, an implementation may
+ * reuse that value without rereading the location whenever the corresponding
+ * plain or acquire read could observe the installation. Observing the default
+ * value does not establish that it will remain the default. If the location is
+ * written again after installation, stable reads may continue to return the
+ * installed value indefinitely. Callers cannot rely on such reads to observe
+ * or synchronize with the later write.
+ *
+ * <p>A stable read has the atomicity of the corresponding plain or acquire
+ * read. If that read can tear, the stable read may return a torn value. An
+ * intermediate value observed during installation, including one assembled
+ * from parts of different writes, is ineligible for reuse as the installed
+ * value. To permit stable reads during initialization, the caller can install
+ * the entire value atomically with respect to those reads. Alternatively,
+ * the caller can arrange for initialization to happen-before the first stable
+ * read by each thread.
+ *
+ * <p>For an adapted handle, this permission to reuse a value applies to the
+ * underlying variable before any result filter is applied. Each invocation
+ * retains its specified access checks, filter behavior, and exceptions.
+ *
  * <p>Access modes are grouped into the following categories:
  * <ul>
  * <li>read access modes that get the value of a variable under specified
@@ -133,8 +165,10 @@ import static java.lang.invoke.MethodHandleStatics.UNSAFE;
  * The set of corresponding access mode methods belonging to this group
  * consists of the methods
  * {@link #get get},
+ * {@link #getStable getStable},
  * {@link #getVolatile getVolatile},
  * {@link #getAcquire getAcquire},
+ * {@link #getStableAcquire getStableAcquire},
  * {@link #getOpaque getOpaque}.
  * <li>write access modes that set the value of a variable under specified
  * memory ordering effects.
@@ -191,19 +225,21 @@ import static java.lang.invoke.MethodHandleStatics.UNSAFE;
  * an {@code UnsupportedOperationException}.  Factory methods should document
  * any additional undeclared exceptions that may be thrown by access mode
  * methods.
- * The {@link #get get} access mode is supported for all
- * VarHandle instances and the corresponding method never throws
- * {@code UnsupportedOperationException}.
+ * All VarHandle instances support the {@link #get get} and
+ * {@link #getStable getStable} access modes. Even when an access mode is
+ * supported, invoking it can propagate an {@link UnsupportedOperationException}
+ * thrown by a filter, for example
+ * one supplied to {@link MethodHandles#filterValue}.
  * If a VarHandle references a read-only variable (for example a {@code final}
  * field) then write, atomic update, numeric atomic update, and bitwise atomic
  * update access modes are not supported and corresponding methods throw
  * {@code UnsupportedOperationException}.
  * Read/write access modes (if supported), with the exception of
- * {@code get} and {@code set}, provide atomic access for
+ * {@code get}, {@code getStable}, and {@code set}, provide atomic access for
  * reference types and all primitive types.
  * Unless stated otherwise in the documentation of a factory method, the access
- * modes {@code get} and {@code set} (if supported) provide atomic access for
- * reference types and all primitives types, with the exception of {@code long}
+ * modes {@code get}, {@code getStable}, and {@code set} (if supported) provide
+ * atomic access for reference types and all primitive types, with the exception of {@code long}
  * and {@code double} on 32-bit platforms.
  *
  * <p>Access modes will override any memory ordering effects specified at
@@ -562,8 +598,7 @@ public abstract sealed class VarHandle implements Constable
      * must match the access mode type that is the result of calling
      * {@code accessModeType(VarHandle.AccessMode.GET)} on this VarHandle.
      *
-     * <p>This access mode is supported by all VarHandle instances and never
-     * throws {@code UnsupportedOperationException}.
+     * <p>All VarHandle instances support this access mode.
      *
      * @param args the signature-polymorphic parameter list of the form
      * {@code (CT1 ct1, ..., CTn)}
@@ -571,6 +606,8 @@ public abstract sealed class VarHandle implements Constable
      * @return the signature-polymorphic result that is the value of the
      * variable
      * , statically represented using {@code Object}.
+     * @throws UnsupportedOperationException if a filter invoked by this access
+     * throws that exception.
      * @throws WrongMethodTypeException if the access mode type does not
      * match the caller's symbolic type descriptor.
      * @throws ClassCastException if the access mode type matches the caller's
@@ -580,6 +617,27 @@ public abstract sealed class VarHandle implements Constable
     @MethodHandle.PolymorphicSignature
     @IntrinsicCandidate
     Object get(Object... args);
+
+    /**
+     * Returns the value of the selected variable with the memory ordering and
+     * atomicity of {@link #get}, subject to the rules for
+     * <a href="#stable-reads">stable reads</a>.
+     * All VarHandle instances support this access mode.
+     *
+     * @param args the signature-polymorphic coordinate arguments
+     * @return the value of the variable
+     * @throws UnsupportedOperationException if a filter invoked by this access
+     * throws that exception
+     * @throws WrongMethodTypeException if the access mode type does not
+     * match the caller's symbolic type descriptor
+     * @throws ClassCastException if a reference cast fails
+     * @see AccessMode#GET_STABLE
+     * @since 29
+     */
+    public final native
+    @MethodHandle.PolymorphicSignature
+    @IntrinsicCandidate
+    Object getStable(Object... args);
 
     /**
      * Sets the value of a variable to the {@code newValue}, with memory
@@ -751,8 +809,8 @@ public abstract sealed class VarHandle implements Constable
      * @return the signature-polymorphic result that is the value of the
      * variable
      * , statically represented using {@code Object}.
-     * @throws UnsupportedOperationException if the access mode is unsupported
-     * for this VarHandle.
+     * @throws UnsupportedOperationException if this VarHandle does not support
+     * acquire reads or if a filter invoked by this access throws that exception.
      * @throws WrongMethodTypeException if the access mode type does not
      * match the caller's symbolic type descriptor.
      * @throws ClassCastException if the access mode type matches the caller's
@@ -762,6 +820,28 @@ public abstract sealed class VarHandle implements Constable
     @MethodHandle.PolymorphicSignature
     @IntrinsicCandidate
     Object getAcquire(Object... args);
+
+    /**
+     * Returns the value of the selected variable with the memory ordering and
+     * atomicity of {@link #getAcquire}, subject to the rules for
+     * <a href="#stable-reads">stable reads</a>. An invocation that returns the
+     * installed value retains the acquire ordering associated with observing
+     * its installation, including when the implementation reuses the value.
+     *
+     * @param args the signature-polymorphic coordinate arguments
+     * @return the value of the variable
+     * @throws UnsupportedOperationException if this VarHandle does not support
+     * acquire reads or if a filter invoked by this access throws that exception
+     * @throws WrongMethodTypeException if the access mode type does not
+     * match the caller's symbolic type descriptor
+     * @throws ClassCastException if a reference cast fails
+     * @see AccessMode#GET_STABLE_ACQUIRE
+     * @since 29
+     */
+    public final native
+    @MethodHandle.PolymorphicSignature
+    @IntrinsicCandidate
+    Object getStableAcquire(Object... args);
 
     /**
      * Sets the value of a variable to the {@code newValue}, and ensures that
@@ -1927,9 +2007,19 @@ public abstract sealed class VarHandle implements Constable
          * {@link VarHandle#getAndBitwiseXorAcquire VarHandle.getAndBitwiseXorAcquire}
          */
         GET_AND_BITWISE_XOR_ACQUIRE("getAndBitwiseXorAcquire", AccessType.GET_AND_UPDATE),
+        /**
+         * The access mode specified by {@link VarHandle#getStable}.
+         * @since 29
+         */
+        GET_STABLE("getStable", AccessType.GET),
+        /**
+         * The access mode specified by {@link VarHandle#getStableAcquire}.
+         * @since 29
+         */
+        GET_STABLE_ACQUIRE("getStableAcquire", AccessType.GET),
         ;
 
-        static final int COUNT = GET_AND_BITWISE_XOR_ACQUIRE.ordinal() + 1;
+        static final int COUNT = GET_STABLE_ACQUIRE.ordinal() + 1;
         static {
             assert (COUNT == values().length);
         }
@@ -1967,10 +2057,12 @@ public abstract sealed class VarHandle implements Constable
         public static AccessMode valueFromMethodName(String methodName) {
             return switch (methodName) {
                 case "get" -> GET;
+                case "getStable" -> GET_STABLE;
                 case "set" -> SET;
                 case "getVolatile" -> GET_VOLATILE;
                 case "setVolatile" -> SET_VOLATILE;
                 case "getAcquire" -> GET_ACQUIRE;
+                case "getStableAcquire" -> GET_STABLE_ACQUIRE;
                 case "setRelease" -> SET_RELEASE;
                 case "getOpaque" -> GET_OPAQUE;
                 case "setOpaque" -> SET_OPAQUE;

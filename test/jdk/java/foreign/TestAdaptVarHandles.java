@@ -38,6 +38,7 @@ import java.lang.invoke.MethodHandle;
 import java.lang.invoke.MethodHandles;
 import java.lang.invoke.MethodType;
 import java.lang.invoke.VarHandle;
+import java.lang.invoke.VarHandle.AccessMode;
 import java.util.List;
 
 import org.junit.jupiter.api.Test;
@@ -211,6 +212,31 @@ public class TestAdaptVarHandles {
             assertThrows(IllegalStateException.class, () -> {
                 String x = (String) vh.get(seg, 0L);
             });
+        }
+    }
+
+    @Test
+    public void testReadFilterPropagatesUnsupportedOperationException() {
+        var failure = new UnsupportedOperationException();
+        MethodHandle throwFailure = MethodHandles.throwException(int.class, UnsupportedOperationException.class)
+                .bindTo(failure);
+        MethodHandle readFilter = MethodHandles.dropArguments(throwFailure, 0, int.class);
+        VarHandle vh = MethodHandles.filterValue(intHandle, MethodHandles.identity(int.class), readFilter);
+        MemorySegment segment = MemorySegment.ofArray(new int[] {42});
+
+        for (var mode : List.of(AccessMode.GET, AccessMode.GET_STABLE,
+                                AccessMode.GET_ACQUIRE, AccessMode.GET_STABLE_ACQUIRE)) {
+            assertTrue(vh.isAccessModeSupported(mode), mode::methodName);
+            var actual = assertThrows(UnsupportedOperationException.class, () -> {
+                int value = switch (mode) {
+                    case GET -> (int) vh.get(segment);
+                    case GET_STABLE -> (int) vh.getStable(segment);
+                    case GET_ACQUIRE -> (int) vh.getAcquire(segment);
+                    case GET_STABLE_ACQUIRE -> (int) vh.getStableAcquire(segment);
+                    default -> throw new AssertionError(mode);
+                };
+            }, mode::methodName);
+            assertSame(failure, actual, mode::methodName);
         }
     }
 

@@ -122,6 +122,11 @@ public class TestScopedOperations {
         ScopedOperation.ofSegment(s -> s.copyFrom(s), "MemorySegment::copyFrom");
         ScopedOperation.ofSegment(s -> s.mismatch(s), "MemorySegment::mismatch");
         ScopedOperation.ofSegment(s -> s.fill((byte) 0), "MemorySegment::fill");
+        var intHandle = ValueLayout.JAVA_INT.varHandle();
+        ScopedOperation.of(a -> a.allocate(ValueLayout.JAVA_INT), s -> intHandle.getStable(s, 0L),
+                "VarHandle::getStable");
+        ScopedOperation.of(a -> a.allocate(ValueLayout.JAVA_INT), s -> intHandle.getStableAcquire(s, 0L),
+                "VarHandle::getStableAcquire");
         // allocator operations
         ScopedOperation.ofScope(a -> a.allocate(1), "Arena::allocate/size");
         ScopedOperation.ofScope(a -> a.allocate(1, 1), "Arena::allocate/size/align");

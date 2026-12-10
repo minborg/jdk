@@ -25,8 +25,10 @@
 
 package jdk.internal.util.lazy;
 
-import java.util.LazyInitializers.OfScalar;
-import java.util.Objects;
+import java.util.function.Function;
+
+import jdk.internal.reflect.CallerSensitive;
+import jdk.internal.reflect.Reflection;
 
 /**
  * Plain access to a direct reference field for code that coordinates all
@@ -34,26 +36,30 @@ import java.util.Objects;
  * construction and each handoff to another thread using happens-before.
  * This requirement applies to every initializer selecting the same field.
  */
-public interface UncoordinatedFieldInitializer<T, C, R> {
+public interface UncoordinatedFieldInitializer<T, R> {
     /**
      * Returns the installed value, computing on a miss. If the computation
      * reenters and installs a value, a normally returning outer computation
-     * observes that installation. An exception from the computer propagates.
+     * observes that installation. An exception from the computing function propagates.
      */
-    R getOrComputeUncoordinated(T receiver, C context);
+    R getOrComputeUncoordinated(T receiver);
 
     /**
-     * Obtains the plain-access view of a direct reference instance field.
-     * The original initializer supplies the field, computer and access checks.
+     * Creates a plain-access initializer for a reference instance field.
+     * Field selection and validation are shared with the public initializer.
      */
-    static <T, C, R> UncoordinatedFieldInitializer<T, C, R> of(OfScalar<T, C, R> initializer) {
-        Objects.requireNonNull(initializer);
-        if (initializer instanceof UncoordinatedFieldInitializer<?, ?, ?> view) {
-            // The direct initializer implements both interfaces with the same arguments.
+    @CallerSensitive
+    static <T, R> UncoordinatedFieldInitializer<T, R> of(
+            Class<? super T> receiverType, Class<? super R> fieldType, String name,
+            Function<? super T, ? extends R> computingFunction) {
+        var access = LazyFieldInitializerImpl.<T, R>of(
+                Reflection.getCallerClass(), receiverType, fieldType, name, computingFunction);
+        if (access instanceof UncoordinatedFieldInitializer<?, ?> view) {
+            // The reference initializer implements both interfaces with the same arguments.
             @SuppressWarnings("unchecked")
-            var typed = (UncoordinatedFieldInitializer<T, C, R>) view;
+            var typed = (UncoordinatedFieldInitializer<T, R>) view;
             return typed;
         }
-        throw new IllegalArgumentException("Expected a direct initializer for a reference instance field");
+        throw new IllegalArgumentException("Expected a reference instance field");
     }
 }

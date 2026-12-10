@@ -56,9 +56,9 @@ public class LazyConstantsIrTest {
     static final int THE_VALUE = 42;
 
     static final LazyConstant<Integer> LAZY_CONSTANT = LazyConstant.of(() -> THE_VALUE);
-    static final List<Integer> LAZY_LIST = Lazy.ofList(Lazy.Policy.atMostOnce(), 1, _ -> THE_VALUE);
-    static final Set<Integer> LAZY_SET = Lazy.ofSet(Lazy.Policy.atMostOnce(), Set.of(THE_VALUE), _ -> true);
-    static final Map<Integer, Integer> LAZY_MAP = Lazy.ofMap(Lazy.Policy.atMostOnce(), Set.of(0), _ -> THE_VALUE);
+    static final List<Integer> LAZY_LIST = Lazy.ofList(Lazy.Mode.AT_MOST_ONCE, 1, _ -> THE_VALUE);
+    static final Set<Integer> LAZY_SET = Lazy.ofSet(Lazy.Mode.AT_MOST_ONCE, Set.of(THE_VALUE), _ -> true);
+    static final Map<Integer, Integer> LAZY_MAP = Lazy.ofMap(Lazy.Mode.AT_MOST_ONCE, Set.of(0), _ -> THE_VALUE);
 
 
     // For all tests:

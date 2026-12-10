@@ -394,13 +394,16 @@ class ImmutableCollections {
         }
 
         public E next() {
-            int i = cursor;
-            if (i >= size) {
-                throw new NoSuchElementException();
+            while (cursor < size) {
+                int i = cursor;
+                E next = list.get(i);
+                // A lazy computation may have moved this iterator in either direction.
+                if (cursor == i) {
+                    cursor = i + 1;
+                    return next;
+                }
             }
-            E next = list.get(i);
-            cursor = i + 1;
-            return next;
+            throw new NoSuchElementException();
         }
 
         public void remove() {
@@ -418,13 +421,15 @@ class ImmutableCollections {
             if (!isListIterator) {
                 throw uoe();
             }
-            int i = cursor - 1;
-            if (i < 0) {
-                throw new NoSuchElementException();
+            while (cursor > 0) {
+                int position = cursor;
+                E previous = list.get(position - 1);
+                if (cursor == position) {
+                    cursor = position - 1;
+                    return previous;
+                }
             }
-            E previous = list.get(i);
-            cursor = i;
-            return previous;
+            throw new NoSuchElementException();
         }
 
         public int nextIndex() {

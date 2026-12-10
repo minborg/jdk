@@ -183,6 +183,7 @@ public class FlatVarHandleTest {
             }
             methodHandle.invokeWithArguments(arguments.toArray());
         } else {
+            assertFalse(isPlain(accessMode));
             assertTrue(!allowsNonPlainAccess || isBitwise(accessMode) || isNumeric(accessMode));
         }
     }
@@ -199,20 +200,17 @@ public class FlatVarHandleTest {
                 new StrongPoint[10]);
 
         List<Arguments> arguments = new ArrayList<>();
-        for (AccessMode accessMode : AccessMode.values()) {
-            if (accessMode.ordinal() != 2) continue;
+        for (AccessMode accessMode : List.of(AccessMode.GET_VOLATILE, AccessMode.GET_STABLE,
+                                             AccessMode.GET_STABLE_ACQUIRE)) {
             for (Object[] arrayObject : arrayObjects) {
                 boolean isWeak = arrayObject.getClass().getComponentType().equals(WeakPoint.class);
                 List<Class<?>> arrayTypes = List.of(
                         isWeak ? WeakPoint[].class : StrongPoint[].class, Pointable[].class, Object[].class);
                 for (Class<?> arrayType : arrayTypes) {
-                    BiFunction<Integer, Integer, Object> factory = isWeak ?
-                            (i1, i2) -> new WeakPoint(i1, i2) :
-                            (i1, i2) -> new StrongPoint((short)(int)i1, (short)(int)i2);
                     boolean allowsNonPlainAccess = !ValueClass.isNullRestrictedArray(arrayObject) ||
                             ValueClass.isAtomicArray(arrayObject) ||
                             !isWeak;
-                    arguments.add(Arguments.of(accessMode, arrayObject, factory, arrayType, allowsNonPlainAccess));
+                    arguments.add(Arguments.of(accessMode, arrayObject, arrayType, allowsNonPlainAccess));
                 }
             }
         }
@@ -224,25 +222,15 @@ public class FlatVarHandleTest {
      */
     @ParameterizedTest
     @MethodSource("arrayAccessProvider")
-    public void testArrayAccess(AccessMode accessMode, Object[] arrayObject, BiFunction<Integer, Integer, Object> factory,
-                                Class<?> arrayType, boolean allowsNonPlainAccess) throws Throwable {
+    public void testArrayAccess(AccessMode accessMode, Object[] arrayObject, Class<?> arrayType,
+                                boolean allowsNonPlainAccess) throws Throwable {
         VarHandle varHandle = MethodHandles.arrayElementVarHandle(arrayType);
-        if (varHandle.isAccessModeSupported(accessMode)) {
-            assertTrue(!isBitwise(accessMode) && !isNumeric(accessMode));
-            MethodHandle methodHandle = varHandle.toMethodHandle(accessMode);
-            List<Object> arguments = new ArrayList<>();
-            arguments.add(arrayObject); // array receiver
-            arguments.add(0); // index
-            for (int i = 2; i < methodHandle.type().parameterCount(); i++) {
-                arguments.add(factory.apply(i, i)); // add extra setter param
-            }
-            try {
-                methodHandle.invokeWithArguments(arguments.toArray());
-            } catch (IllegalArgumentException ex) {
-                assertFalse(allowsNonPlainAccess);
-            }
+        assertTrue(varHandle.isAccessModeSupported(accessMode));
+        MethodHandle methodHandle = varHandle.toMethodHandle(accessMode);
+        if (ValueClass.isFlatArray(arrayObject) && !isPlain(accessMode) && !allowsNonPlainAccess) {
+            assertThrows(IllegalArgumentException.class, () -> methodHandle.invoke(arrayObject, 1));
         } else {
-            assertTrue(isBitwise(accessMode) || isNumeric(accessMode));
+            assertEquals(arrayObject[1], methodHandle.invoke(arrayObject, 1));
         }
     }
 
@@ -266,7 +254,7 @@ public class FlatVarHandleTest {
 
     boolean isPlain(AccessMode accessMode) {
         return switch (accessMode) {
-            case GET, SET -> true;
+            case GET, GET_STABLE, SET -> true;
             default -> false;
         };
     }

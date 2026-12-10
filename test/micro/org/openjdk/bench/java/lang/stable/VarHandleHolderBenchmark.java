@@ -86,7 +86,7 @@ public class VarHandleHolderBenchmark {
             "x", LAYOUT.varHandle(groupElement("x")),
             "y", LAYOUT.varHandle(groupElement("y")));
 
-    private static final Map<String, VarHandle> S_MAP = Lazy.ofMap(Lazy.Policy.atMostOnce(),
+    private static final Map<String, VarHandle> S_MAP = Lazy.ofMap(Lazy.Mode.AT_MOST_ONCE,
             Set.of("x", "y"),
             VAR_HANDLE_FUNCTION);
 

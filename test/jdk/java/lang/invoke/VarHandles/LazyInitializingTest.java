@@ -34,6 +34,8 @@
  */
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 
 import java.io.IOException;
 import java.lang.constant.ConstantDescs;
@@ -94,11 +96,13 @@ public class LazyInitializingTest {
         assertTrue(initialized[0], "class initialization not captured");
     }
 
-    @Test
-    public void testInitializationOnToMethodHandleUse() throws Throwable {
+    @ParameterizedTest
+    @EnumSource(value = VarHandle.AccessMode.class, names = {"GET", "GET_STABLE", "GET_STABLE_ACQUIRE"})
+    public void testInitializationOnToMethodHandleUse(VarHandle.AccessMode mode) throws Throwable {
         var initialized = new boolean[1];
         var ci = createSampleClass(new SampleData(() -> initialized[0] = true, 42));
-        var mh = ci.vh.toMethodHandle(VarHandle.AccessMode.GET);
+        var mh = ci.vh.toMethodHandle(mode);
+        assertFalse(initialized[0], "converting to a method handle triggered class initialization");
 
         assertEquals(42, (int) mh.invokeExact(), "VH does not read value set in class initializer");
         assertTrue(initialized[0], "class initialization not captured");

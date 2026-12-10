@@ -155,6 +155,21 @@ public class VarHandleTestAccessNullRestrictedValue extends VarHandleBaseTest {
     }
 
     @Test
+    public void testStableReads() {
+        assertEquals(NullRestrictedValue.of((byte)20,(short)1854), (NullRestrictedValue) vhFinalField.getStable(this));
+        assertEquals(NullRestrictedValue.of((byte)20,(short)1854), (NullRestrictedValue) vhFinalField.getStableAcquire(this));
+        assertEquals(NullRestrictedValue.of((byte)20,(short)1854), (NullRestrictedValue) vhStaticFinalField.getStable());
+        assertEquals(NullRestrictedValue.of((byte)20,(short)1854), (NullRestrictedValue) vhStaticFinalField.getStableAcquire());
+
+        NullRestrictedValue[] array = new NullRestrictedValue[2];
+        assertEquals(array[1], (NullRestrictedValue) vhArray.getStable(array, 1));
+        assertEquals(array[1], (NullRestrictedValue) vhArray.getStableAcquire(array, 1));
+        array[1] = NullRestrictedValue.of((byte)20,(short)1854);
+        assertEquals(NullRestrictedValue.of((byte)20,(short)1854), (NullRestrictedValue) vhArray.getStable(array, 1));
+        assertEquals(NullRestrictedValue.of((byte)20,(short)1854), (NullRestrictedValue) vhArray.getStableAcquire(array, 1));
+    }
+
+    @Test
     public void testEquals() {
         VarHandle[] vhs1 = allocate(true);
         VarHandle[] vhs2 = allocate(true);

@@ -57,7 +57,7 @@ import jdk.internal.javac.ParticipatesInPreview;
  * @moduleGraph
  * @since 9
  */
-@ParticipatesInPreview  // Uses LazyInitializers for JavaBeans method discovery
+@ParticipatesInPreview  // Uses LazyFieldInitializer for JavaBeans method discovery
 module java.desktop {
     requires java.prefs;
 

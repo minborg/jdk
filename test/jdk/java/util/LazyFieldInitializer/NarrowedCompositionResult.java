@@ -23,18 +23,16 @@
 
 /*
  * @test
- * @summary An element descriptor has no direct access operations and rejects incompatible array storage
+ * @summary None of the andThen overloads can narrow the final stage's result from Number to Integer
  * @enablePreview
- * @compile/fail/ref=InvalidArrayElementsBinding.out -XDrawDiagnostics InvalidArrayElementsBinding.java
+ * @compile/fail/ref=NarrowedCompositionResult.out -XDrawDiagnostics NarrowedCompositionResult.java
  */
 
-import java.util.LazyInitializers.ArrayElements;
-import java.util.LazyInitializers.OfScalar;
+import java.util.LazyFieldInitializer;
 
-class InvalidArrayElementsBinding {
-    void reject(ArrayElements<int[], Void, Integer> ints, OfScalar<Object, Void, long[]> longs) {
-        longs.andThen(ints);
-        ints.get(new int[1], 0);
-        ints.getOrCompute(new int[1], 0);
+class NarrowedCompositionResult {
+    static <T, U> void rejectNarrowing(LazyFieldInitializer<T, U> first,
+                                       LazyFieldInitializer<U, Number> next) {
+        LazyFieldInitializer<T, Integer> narrowed = first.andThen(next);
     }
 }

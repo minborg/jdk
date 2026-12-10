@@ -116,6 +116,35 @@ final class ArrayVarHandle extends VarHandle {
     }
 
     @ForceInline
+    static Object getStable(VarHandle ob, Object oarray, int index) {
+        return readStable((ArrayVarHandle) ob, oarray, index, false);
+    }
+
+    @ForceInline
+    static Object getStableAcquire(VarHandle ob, Object oarray, int index) {
+        return readStable((ArrayVarHandle) ob, oarray, index, true);
+    }
+
+    @ForceInline
+    private static Object readStable(ArrayVarHandle handle, Object oarray, int index, boolean acquire) {
+        Object[] array = (Object[]) handle.arrayType.cast(oarray);
+        boolean flat = ValueClass.isFlatArray(array);
+        if (flat && acquire) {
+            VarHandles.checkAtomicFlatArray(array);
+        }
+        long checkedIndex = Preconditions.checkIndex(index, array.length, Preconditions.AIOOBE_FORMATTER);
+        if (flat) {
+            long offset = UNSAFE.arrayInstanceBaseOffset(array) + checkedIndex * UNSAFE.arrayInstanceIndexScale(array);
+            int layout = UNSAFE.arrayLayout(array);
+            Class<?> componentType = array.getClass().componentType();
+            return acquire ? UNSAFE.getFlatValueStableAcquire(array, offset, layout, componentType)
+                           : UNSAFE.getFlatValueStable(array, offset, layout, componentType);
+        }
+        long offset = REFERENCE_BASE + (checkedIndex << REFERENCE_SHIFT);
+        return acquire ? UNSAFE.getReferenceStableAcquire(array, offset) : UNSAFE.getReferenceStable(array, offset);
+    }
+
+    @ForceInline
     static void set(VarHandle ob, Object oarray, int index, Object value) {
         ArrayVarHandle handle = (ArrayVarHandle) ob;
         Object[] array = (Object[]) handle.arrayType.cast(oarray);

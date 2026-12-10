@@ -110,6 +110,13 @@ final class VarHandle$InputType$s {
             return value;
         }
 
+        @ForceInline
+        static $type$ getStable(VarHandle ob, Object holder) {
+            FieldInstanceReadOnly handle = (FieldInstanceReadOnly)ob;
+            return UNSAFE.get$Type$Stable(Objects.requireNonNull(handle.receiverType.cast(holder)),
+                    handle.fieldOffset{#if[FlatValue]?, handle.layout, handle.fieldType});
+        }
+
 #if[NonPlainAccess]
         @ForceInline
         static $type$ getVolatile(VarHandle ob, Object holder) {
@@ -133,6 +140,13 @@ final class VarHandle$InputType$s {
             $type$ value = UNSAFE.get$Type$Acquire(Objects.requireNonNull(handle.receiverType.cast(holder)),
                                  handle.fieldOffset{#if[FlatValue]?, handle.layout, handle.fieldType});
             return value;
+        }
+
+        @ForceInline
+        static $type$ getStableAcquire(VarHandle ob, Object holder) {
+            FieldInstanceReadOnly handle = (FieldInstanceReadOnly)ob;
+            return UNSAFE.get$Type$StableAcquire(Objects.requireNonNull(handle.receiverType.cast(holder)),
+                    handle.fieldOffset{#if[FlatValue]?, handle.layout, handle.fieldType});
         }
 #end[NonPlainAccess]
 
@@ -476,6 +490,13 @@ final class VarHandle$InputType$s {
             return value;
         }
 
+        @ForceInline
+        static $type$ getStable(VarHandle ob) {
+            FieldStaticReadOnly handle = (FieldStaticReadOnly) ob.onStaticFieldAccess(true);
+            return UNSAFE.get$Type$Stable(handle.base,
+                    handle.fieldOffset{#if[FlatValue]?, handle.layout, handle.fieldType});
+        }
+
 #if[NonPlainAccess]
         @ForceInline
         static $type$ getVolatile(VarHandle ob) {
@@ -499,6 +520,13 @@ final class VarHandle$InputType$s {
             $type$ value = UNSAFE.get$Type$Acquire(handle.base,
                                  handle.fieldOffset{#if[FlatValue]?, handle.layout, handle.fieldType});
             return value;
+        }
+
+        @ForceInline
+        static $type$ getStableAcquire(VarHandle ob) {
+            FieldStaticReadOnly handle = (FieldStaticReadOnly) ob.onStaticFieldAccess(true);
+            return UNSAFE.get$Type$StableAcquire(handle.base,
+                    handle.fieldOffset{#if[FlatValue]?, handle.layout, handle.fieldType});
         }
 #end[NonPlainAccess]
 
@@ -817,6 +845,13 @@ final class VarHandle$InputType$s {
         }
 
         @ForceInline
+        static $type$ getStable(VarHandle ob, Object oarray, int index) {
+            $type$[] array = ($type$[]) oarray;
+            return UNSAFE.get$Type$Stable(array,
+                    (((long) Preconditions.checkIndex(index, array.length, Preconditions.AIOOBE_FORMATTER)) << SHIFT) + BASE);
+        }
+
+        @ForceInline
         static void set(VarHandle ob, Object oarray, int index, $type$ value) {
             $type$[] array = ($type$[]) oarray;
             array[index] = value;
@@ -857,6 +892,13 @@ final class VarHandle$InputType$s {
         static $type$ getAcquire(VarHandle ob, Object oarray, int index) {
             $type$[] array = ($type$[]) oarray;
             return UNSAFE.get$Type$Acquire(array,
+                    (((long) Preconditions.checkIndex(index, array.length, Preconditions.AIOOBE_FORMATTER)) << SHIFT) + BASE);
+        }
+
+        @ForceInline
+        static $type$ getStableAcquire(VarHandle ob, Object oarray, int index) {
+            $type$[] array = ($type$[]) oarray;
+            return UNSAFE.get$Type$StableAcquire(array,
                     (((long) Preconditions.checkIndex(index, array.length, Preconditions.AIOOBE_FORMATTER)) << SHIFT) + BASE);
         }
 

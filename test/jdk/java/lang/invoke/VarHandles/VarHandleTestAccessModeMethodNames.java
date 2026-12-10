@@ -51,6 +51,7 @@ public class VarHandleTestAccessModeMethodNames {
     @MethodSource("accessModesProvider")
     public void testMethodName(VarHandle.AccessMode am) {
         assertEquals(toMethodName(am.name()), am.methodName());
+        assertEquals(am, VarHandle.AccessMode.valueFromMethodName(am.methodName()));
     }
 
     private static String toMethodName(String name) {

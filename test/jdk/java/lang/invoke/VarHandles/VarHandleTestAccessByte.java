@@ -146,6 +146,21 @@ public class VarHandleTestAccessByte extends VarHandleBaseTest {
     }
 
     @Test
+    public void testStableReads() {
+        assertEquals((byte)0x01, (byte) vhFinalField.getStable(this));
+        assertEquals((byte)0x01, (byte) vhFinalField.getStableAcquire(this));
+        assertEquals((byte)0x01, (byte) vhStaticFinalField.getStable());
+        assertEquals((byte)0x01, (byte) vhStaticFinalField.getStableAcquire());
+
+        byte[] array = new byte[2];
+        assertEquals(array[1], (byte) vhArray.getStable(array, 1));
+        assertEquals(array[1], (byte) vhArray.getStableAcquire(array, 1));
+        array[1] = (byte)0x01;
+        assertEquals((byte)0x01, (byte) vhArray.getStable(array, 1));
+        assertEquals((byte)0x01, (byte) vhArray.getStableAcquire(array, 1));
+    }
+
+    @Test
     public void testEquals() {
         VarHandle[] vhs1 = allocate(true);
         VarHandle[] vhs2 = allocate(true);

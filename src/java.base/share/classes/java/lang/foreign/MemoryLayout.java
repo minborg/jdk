@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2019, 2025, Oracle and/or its affiliates. All rights reserved.
+ * Copyright (c) 2019, 2026, Oracle and/or its affiliates. All rights reserved.
  * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
  *
  * This code is free software; you can redistribute it and/or modify it
@@ -276,7 +276,7 @@ import java.util.stream.Stream;
  * if {@code A >= S}. An aligned var handle is guaranteed to support the following
  * access modes:
  * <ul>
- * <li>read write access modes for all {@code T}.  Access modes {@code get} and
+ * <li>read write access modes for all {@code T}.  Access modes {@code get}, {@code getStable}, and
  *     {@code set} for {@code long}, {@code double} and {@code MemorySegment}
  *     are supported but have no atomicity guarantee, as described in Section
  *     {@jls 17.7} of <cite>The Java Language Specification</cite>.
@@ -298,10 +298,9 @@ import java.util.stream.Stream;
  * <p>
  * Alternatively, a var handle is <em>unaligned</em> if its alignment constraint {@code A}
  * is incompatible with the access size {@code S}, that is, if {@code A < S}. An
- * unaligned var handle only supports the {@code get} and {@code set} access modes. All
+ * unaligned var handle only supports the {@code get}, {@code getStable}, and {@code set} access modes. All
  * other access modes will result in {@link UnsupportedOperationException} being thrown.
- * Moreover, while supported, access modes {@code get} and {@code set} might lead to
- * word tearing.
+ * These accesses might lead to word tearing.
  *
  * <h2 id="variable-length">Working with variable-length arrays</h2>
  *

@@ -30,13 +30,13 @@
  */
 
 import java.lang.invoke.ReflectiveAccessOnly;
-import java.util.LazyInitializers;
-import java.util.LazyInitializers.OfScalar;
+import java.util.LazyFieldInitializer;
 import java.util.Optional;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 
 import org.junit.jupiter.api.Test;
 import support.ProtectedHolder;
@@ -59,77 +59,82 @@ public class ReferenceFieldInitializer {
     value record Tag(int value) {}
 
     static class Child extends ProtectedHolder {
-        static final OfScalar<ProtectedHolder, Void, String> TEXT =
-                LazyInitializers.ofField(ProtectedHolder.class, String.class, "text", Void.class,
-                        (_, _) -> "value");
+        static final LazyFieldInitializer<ProtectedHolder, String> TEXT =
+                LazyFieldInitializer.of(ProtectedHolder.class, String.class, "text",
+                        _ -> "value");
     }
 
     @Test
     void protectedReceiverIsCheckedBeforeReadingStorage() {
         var parent = new ProtectedHolder();
         assertThrows(ClassCastException.class, () -> Child.TEXT.get(parent));
-        assertThrows(ClassCastException.class, () -> Child.TEXT.getOrCompute(parent, null));
+        assertThrows(ClassCastException.class, () -> Child.TEXT.getOrCompute(parent));
         var child = new Child();
-        assertEquals("value", Child.TEXT.getOrCompute(child, null));
+        assertEquals("value", Child.TEXT.getOrCompute(child));
         assertEquals(Optional.of("value"), Child.TEXT.get(child));
     }
 
     @Test
     @SuppressWarnings({"rawtypes", "unchecked"}) // Exercise calls across erased type boundaries.
-    void checkReceiverOnEveryAccessAndContextOnlyOnMiss() {
+    void checkReceiverOnEveryAccess() {
         var calls = new AtomicInteger();
-        OfScalar raw = LazyInitializers.ofField(Holder.class, String.class, "text",
-                String.class, (_, context) -> {
+        LazyFieldInitializer raw = LazyFieldInitializer.of(
+                Holder.class, String.class, "text", holder -> {
                     calls.incrementAndGet();
-                    return context;
+                    return "value";
                 });
         var receiver = new Holder();
         assertEquals(Optional.empty(), raw.get(receiver));
         assertThrows(NullPointerException.class, () -> raw.get(null));
-        assertThrows(NullPointerException.class, () -> raw.getOrCompute(null, "value"));
-        assertThrows(ClassCastException.class, () -> raw.getOrCompute(receiver, 42));
+        assertThrows(NullPointerException.class, () -> raw.getOrCompute(null));
+        assertThrows(ClassCastException.class, () -> raw.getOrCompute(new Object()));
         assertEquals(0, calls.get());
-        assertEquals("value", raw.getOrCompute(receiver, "value"));
-        assertEquals("value", raw.getOrCompute(receiver, 42));
-        assertEquals("value", raw.getOrComputeSerialized(null, receiver, 42));
+        assertEquals("value", raw.getOrCompute(receiver));
+        assertEquals("value", raw.getOrComputeSerialized(null, receiver));
         assertEquals(1, calls.get());
         assertThrows(ClassCastException.class, () -> raw.get(new Object()));
-        assertThrows(ClassCastException.class, () -> raw.getOrCompute(new Object(), "value"));
+        assertThrows(ClassCastException.class, () -> raw.getOrCompute(new Object()));
     }
 
     @Test
     void failedOrInvalidCandidateLeavesFieldAvailableForRetry() {
-        OfScalar<Holder, Object, Object> initializer = LazyInitializers.ofField(
-                Holder.class, Object.class, "text", Object.class, (_, candidate) -> {
-                    if (candidate instanceof RuntimeException ex) {
+        var candidate = new AtomicReference<>();
+        var initializer = LazyFieldInitializer.of(
+                Holder.class, Object.class, "text", holder -> {
+                    var value = candidate.get();
+                    if (value instanceof RuntimeException ex) {
                         throw ex;
                     }
-                    return candidate;
+                    return value;
                 });
         var receiver = new Holder();
         var failure = new IllegalStateException();
+        candidate.set(failure);
         assertSame(failure, assertThrows(IllegalStateException.class,
-                () -> initializer.getOrCompute(receiver, failure)));
-        assertThrows(IllegalArgumentException.class, () -> initializer.getOrCompute(receiver, null));
-        assertThrows(ClassCastException.class, () -> initializer.getOrCompute(receiver, 42));
+                () -> initializer.getOrCompute(receiver)));
+        candidate.set(null);
+        assertThrows(IllegalArgumentException.class, () -> initializer.getOrCompute(receiver));
+        candidate.set(42);
+        assertThrows(ClassCastException.class, () -> initializer.getOrCompute(receiver));
         assertTrue(initializer.get(receiver).isEmpty());
-        assertEquals("retry", initializer.getOrComputeSerialized(this, receiver, "retry"));
+        candidate.set("retry");
+        assertEquals("retry", initializer.getOrComputeSerialized(this, receiver));
         assertEquals(Optional.of("retry"), initializer.get(receiver));
     }
 
     @Test
     void concurrentCandidatesReturnTheSamePublishedArray() throws Exception {
         var computing = new CountDownLatch(2);
-        OfScalar<Holder, Integer, int[]> initializer = LazyInitializers.ofField(
-                Holder.class, int[].class, "payload", Integer.class, (_, value) -> {
+        var candidates = new AtomicInteger();
+        var initializer = LazyFieldInitializer.of(
+                Holder.class, int[].class, "payload", holder -> {
                     rendezvous(computing);
-                    // Both threads passed the initial read. Populate each candidate after the barrier.
-                    return new int[] { value };
+                    return new int[] { candidates.incrementAndGet() };
                 });
         var receiver = new Holder();
         try (var pool = Executors.newFixedThreadPool(2)) {
-            var first = pool.submit(() -> computeAndCheck(initializer, receiver, 1));
-            var second = pool.submit(() -> computeAndCheck(initializer, receiver, 2));
+            var first = pool.submit(() -> computeAndCheck(initializer, receiver));
+            var second = pool.submit(() -> computeAndCheck(initializer, receiver));
             assertSame(first.get(), second.get());
             assertSame(first.get(), initializer.get(receiver).orElseThrow());
         }
@@ -138,16 +143,18 @@ public class ReferenceFieldInitializer {
     @Test
     void independentInitializersPublishOneValueClassCandidate() throws Exception {
         var computing = new CountDownLatch(2);
-        OfScalar.Computer<Holder, Integer, Tag> computer = (_, value) -> {
+        var first = LazyFieldInitializer.of(Holder.class, Tag.class, "tag", holder -> {
             rendezvous(computing);
-            return new Tag(value);
-        };
-        var first = LazyInitializers.ofField(Holder.class, Tag.class, "tag", Integer.class, computer);
-        var second = LazyInitializers.ofField(Holder.class, Tag.class, "tag", Integer.class, computer);
+            return new Tag(1);
+        });
+        var second = LazyFieldInitializer.of(Holder.class, Tag.class, "tag", holder -> {
+            rendezvous(computing);
+            return new Tag(2);
+        });
         var receiver = new Holder();
         try (var pool = Executors.newFixedThreadPool(2)) {
-            var a = pool.submit(() -> first.getOrCompute(receiver, 1));
-            var b = pool.submit(() -> second.getOrCompute(receiver, 2));
+            var a = pool.submit(() -> first.getOrCompute(receiver));
+            var b = pool.submit(() -> second.getOrCompute(receiver));
             Tag winner = a.get();
             assertTrue(winner.value() == 1 || winner.value() == 2);
             assertEquals(winner, b.get());
@@ -165,9 +172,9 @@ public class ReferenceFieldInitializer {
         }
     }
 
-    private static int[] computeAndCheck(OfScalar<Holder, Integer, int[]> initializer,
-                                         Holder receiver, int value) {
-        int[] installed = initializer.getOrCompute(receiver, value);
+    private static int[] computeAndCheck(LazyFieldInitializer<Holder, int[]> initializer,
+                                         Holder receiver) {
+        int[] installed = initializer.getOrCompute(receiver);
         assertTrue(installed[0] == 1 || installed[0] == 2);
         return installed;
     }

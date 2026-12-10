@@ -30,6 +30,10 @@ import java.util.EnumSet;
 import java.util.List;
 import java.util.function.Function;
 import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.MethodSource;
+
+import static org.junit.jupiter.api.Assertions.*;
 
 public abstract class VarHandleBaseByteArrayTest extends VarHandleBaseTest {
 
@@ -350,6 +354,29 @@ public abstract class VarHandleBaseByteArrayTest extends VarHandleBaseTest {
 
     public Object[][] varHandlesProvider() throws Exception {
         return vhss.stream().map(cvh -> new Object[]{cvh}).toArray(Object[][]::new);
+    }
+
+    @ParameterizedTest
+    @MethodSource("varHandlesProvider")
+    public void testStableViewReads(VarHandleSource source) {
+        VarHandle vh = source.s;
+        byte[] bytes = {1, 2, 3, 4, 5, 6, 7, 8, 9};
+        assertTrue(vh.isAccessModeSupported(VarHandle.AccessMode.GET_STABLE));
+        assertEquals(source.supportsAtomicAccess, vh.isAccessModeSupported(VarHandle.AccessMode.GET_STABLE_ACQUIRE));
+
+        if (vh.coordinateTypes().getFirst() == byte[].class) {
+            assertEquals(vh.get(bytes, 1), vh.getStable(bytes, 1));
+            assertThrows(UnsupportedOperationException.class, () -> vh.getStableAcquire(bytes, 0));
+        } else {
+            ByteBuffer heap = ByteBuffer.wrap(bytes).asReadOnlyBuffer();
+            assertEquals(vh.get(heap, 1), vh.getStable(heap, 1));
+            assertThrows(IllegalStateException.class, () -> vh.getStableAcquire(heap, 0));
+
+            ByteBuffer direct = ByteBuffer.allocateDirect(24).alignedSlice(8).put(0, bytes).asReadOnlyBuffer();
+            assertEquals(vh.get(direct, 1), vh.getStable(direct, 1));
+            assertEquals(vh.getAcquire(direct, 0), vh.getStableAcquire(direct, 0));
+            assertThrows(IllegalStateException.class, () -> vh.getStableAcquire(direct, 1));
+        }
     }
 
     public Object[][] typesProvider() throws Exception {

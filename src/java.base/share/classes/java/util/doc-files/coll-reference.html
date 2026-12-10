@@ -256,73 +256,85 @@ The following factories associate inputs with independently cached
 results:
 <ul>
 <li><a href=
-"../Lazy.html#ofList(java.util.Lazy.Policy,int,java.util.function.IntFunction)"><strong>
+"../Lazy.html#ofList(java.util.Lazy.Mode,int,java.util.function.IntFunction)"><strong>
 Lazy.ofList</strong></a> - Computes an element for each list index.</li>
 <li><a href=
-"../Lazy.html#ofMap(java.util.Lazy.Policy,java.util.Set,java.util.function.Function)"><strong>
+"../Lazy.html#ofMap(java.util.Lazy.Mode,java.util.Set,java.util.function.Function)"><strong>
 Lazy.ofMap</strong></a> - Computes a value for each key.</li>
 <li><a href=
-"../Lazy.html#ofSet(java.util.Lazy.Policy,java.util.Set,java.util.function.Predicate)"><strong>
+"../Lazy.html#ofSet(java.util.Lazy.Mode,java.util.Set,java.util.function.Predicate)"><strong>
 Lazy.ofSet</strong></a> - Computes membership status for each element
 candidate.</li>
 </ul>
 The returned collections share the following characteristics:
 <ul>
 <li id="lazy-collections-unmodifiable"><strong>Unmodifiability and
-identity</strong> - When called by a thread permitted to access the collection,
-all mutator methods throw
+identity</strong> - All mutator methods throw
 <a href="../../lang/UnsupportedOperationException.html"><code>
 UnsupportedOperationException</code></a>, including operations that would
-have no effect. Non-confined lazy collections are
+have no effect. Lazy collections are
 <a href="../../lang/doc-files/ValueBased.html">value-based</a>, and callers
-should treat equal instances of such collections as interchangeable.
-Under every policy, callers should avoid relying on a lazy collection's
+should treat equal instances as interchangeable.
+Callers should avoid relying on a lazy collection's
 identity or using it for synchronization. The iteration order of set elements
 and map entries is unspecified.</li>
 <li id="lazy-collections-computation"><strong>Computation and thread
-safety</strong> - Under every <a href="../Lazy.html#policies">policy</a>,
+safety</strong> - In every <a href="../Lazy.html#policies">computation mode</a>,
 the collection computes and caches results on demand, independently for each
 list index, map key, or set membership candidate. When a lookup triggers computation
 for a map or set, the computing function receives the stored key or candidate
 that equals the lookup object. Each installed value or
 recorded failure remains cached for the lifetime of the collection. The collection
 and any view that accesses the same result share that outcome. With
-<a href="../Lazy.Policy.Concurrency.html#SERIALIZED"><code>Concurrency.SERIALIZED</code></a>,
+<a href="../Lazy.Mode.html#AT_MOST_ONCE"><code>AT_MOST_ONCE</code></a> or
+<a href="../Lazy.Mode.html#SERIALIZED"><code>SERIALIZED</code></a>,
 requesting a result that the same thread is already computing, even through a view,
 throws <a href="../../lang/IllegalStateException.html"><code>IllegalStateException</code></a>.
-Other concurrency policies leave recursive access unchecked. With
-<a href="../Lazy.Policy.Concurrency.html#CONFINED"><code>Concurrency.CONFINED</code></a>,
-the thread that calls the factory owns the collection and all its views.
-Access from any other thread throws
-<a href="../../lang/WrongThreadException.html"><code>WrongThreadException</code></a>,
-even when reading a cached result or querying the size. The same rule applies to
-access through iterators, spliterators, and map entries backed by the collection.
-With <a href="../Lazy.Policy.Concurrency.html#UNCOORDINATED"><code>Concurrency.UNCOORDINATED</code></a>,
-any thread may access the collection. The caller must ensure that only one
-thread at a time accesses the collection or any of its views, iterators,
-spliterators, or entries. On each handoff, the caller must ensure that
-construction of the collection and all preceding accesses happen-before the
-receiving thread's accesses. This applies even to cached results and to
-accesses that select different inputs. For example, the creating thread can publish
-the collection under an external lock that all threads then use to obtain and
-access the collection and its views. The behavior is unspecified if the caller
-fails to ensure exclusive access or the required happens-before ordering.
+With <a href="../Lazy.Mode.html#RACE_TO_PUBLISH"><code>RACE_TO_PUBLISH</code></a>,
+recursive access is unchecked.
 See <a href="../Lazy.html#thread-safety">Thread safety and memory effects</a>
 for coordination, publication, and interruption, and the rules for
 <a href="../Lazy.html#recursion">recursive access</a> and
 <a href="../Lazy.html#dependencies">dependencies</a>.</li>
 <li id="lazy-collections-failures"><strong>Failures</strong> - The
-<a href="../Lazy.html#failures">failure policy</a> applies separately to
-each list index, map key, or set membership candidate.</li>
+<a href="../Lazy.html#failures">failure behavior of the selected mode</a> applies separately to
+each list index, map key, or set membership candidate.
+If a computation fails during an iterator operation, the operation reports
+that failure according to the selected mode, even if a reentrant call has
+exhausted the iterator.
+After a failed membership computation, a set iterator keeps the candidate for
+its next membership test. An iterator over a map's values likewise keeps the
+key after a failed value computation. In <code>RACE_TO_PUBLISH</code> or
+<code>SERIALIZED</code> mode, an iterator that revisits a pending result may
+retry the computation or observe a value installed in the meantime.
+In <code>AT_MOST_ONCE</code> mode it observes the recorded failure.
+If a reentrant call has already advanced the iterator past that candidate or
+key, traversal resumes from the new position. If a reentrant call consumes
+the element that an outer <code>next()</code> or <code>previous()</code> call
+is computing and the computation succeeds, the outer call resumes at the
+current position and throws
+<a href="../NoSuchElementException.html"><code>NoSuchElementException</code></a>
+if traversal is exhausted in the requested direction.
+If a membership computation fails before a set spliterator binds to its
+source, the next sizing, traversal, or split
+operation attempts sizing again. The initial size accounts for any elements
+consumed or split off by a reentrant call on the same spliterator during sizing.
+If a reentrant split fails while collecting its prefix, the buffered elements
+remain available from the original spliterator.</li>
 <li id="lazy-collections-object-methods"><strong>Object methods</strong> -
 The returned collections' <a href=
 "../../lang/Object.html#equals(java.lang.Object)"><code>equals</code></a>,
 <a href="../../lang/Object.html#hashCode()"><code>hashCode</code></a>,
 and <a href="../../lang/Object.html#toString()"><code>toString</code></a>
-methods may trigger computation of one or more results.</li>
+methods may trigger computation of one or more results. A lazy map's
+<code>equals</code> method compares its stored entries one-to-one with the
+other map's entries. Lazy computations during comparison follow their own
+computation modes. A failure that escapes the comparison propagates to the
+caller. A key's or value's <code>equals</code> method may itself handle a
+failure from a nested computation.</li>
 <li id="lazy-collections-retention"><strong>Retention and
 serialization</strong> - The <a href="../Lazy.html#computing-function-retention">
-computing-function retention requirements of Lazy</a> apply under every policy.
+computing-function retention requirements of Lazy</a> apply in all modes.
 A collection's unmodifiability does not make its elements, keys, or values
 immutable or make subsequent mutations thread-safe.
 <p>
@@ -332,7 +344,7 @@ are serializable.</li>
 <li id="lazy-collections-performance"><strong>Performance</strong> -
 Cached results may be eligible for optimizations such as constant
 folding, as described in <a href=
-"../LazyInitializers.html#performance">LazyInitializers</a>.</li>
+"../LazyFieldInitializer.html#performance">LazyFieldInitializer</a>.</li>
 </ul>
 </li>
 <li><strong>Legacy implementations</strong> - Older collection

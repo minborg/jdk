@@ -1,7 +1,0 @@
-NarrowedCompositionResult.java:41:69: compiler.err.prob.found.req: (compiler.misc.incompatible.bounds: V, (compiler.misc.eq.bounds: java.lang.Integer), (compiler.misc.lower.bounds: java.lang.Number))
-NarrowedCompositionResult.java:42:67: compiler.err.prob.found.req: (compiler.misc.incompatible.bounds: V, (compiler.misc.eq.bounds: java.lang.Integer), (compiler.misc.lower.bounds: java.lang.Number))
-NarrowedCompositionResult.java:43:70: compiler.err.prob.found.req: (compiler.misc.incompatible.bounds: V, (compiler.misc.eq.bounds: java.lang.Integer), (compiler.misc.lower.bounds: java.lang.Number))
-NarrowedCompositionResult.java:44:66: compiler.err.prob.found.req: (compiler.misc.incompatible.bounds: V, (compiler.misc.eq.bounds: java.lang.Integer), (compiler.misc.lower.bounds: java.lang.Number))
-- compiler.note.preview.filename: NarrowedCompositionResult.java, DEFAULT
-- compiler.note.preview.recompile
-4 errors

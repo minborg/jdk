@@ -26,8 +26,7 @@
 package jdk.incubator.json.impl;
 
 import java.lang.invoke.ReflectiveAccessOnly;
-import java.util.LazyInitializers;
-import java.util.LazyInitializers.OfScalar;
+import java.util.LazyFieldInitializer;
 
 import jdk.incubator.json.JsonString;
 
@@ -50,11 +49,11 @@ import jdk.incubator.json.JsonString;
  */
 public final class JsonStringImpl implements JsonString, JsonValueSupport {
 
-    private static final OfScalar<JsonStringImpl, Void, String> JSON_STRING =
-            LazyInitializers.ofField(JsonStringImpl.class, String.class, "jsonStr", Void.class,
+    private static final LazyFieldInitializer<JsonStringImpl, String> JSON_STRING =
+            LazyFieldInitializer.of(JsonStringImpl.class, String.class, "jsonStr",
                     JsonStringImpl::initJsonStr);
-    private static final OfScalar<JsonStringImpl, Void, String> VALUE =
-            LazyInitializers.ofField(JsonStringImpl.class, String.class, "value", Void.class,
+    private static final LazyFieldInitializer<JsonStringImpl, String> VALUE =
+            LazyFieldInitializer.of(JsonStringImpl.class, String.class, "value",
                     JsonStringImpl::unescape);
 
     private final char[] doc;
@@ -84,7 +83,7 @@ public final class JsonStringImpl implements JsonString, JsonValueSupport {
 
     @Override
     public String asString() {
-        return VALUE.getOrCompute(this, null);
+        return VALUE.getOrCompute(this);
     }
 
     @Override
@@ -99,10 +98,10 @@ public final class JsonStringImpl implements JsonString, JsonValueSupport {
 
     @Override
     public String toString() {
-        return JSON_STRING.getOrCompute(this, null);
+        return JSON_STRING.getOrCompute(this);
     }
 
-    private String initJsonStr(Void unused) {
+    private String initJsonStr() {
         return new String(doc, startOffset, endOffset - startOffset);
     }
 
@@ -111,7 +110,7 @@ public final class JsonStringImpl implements JsonString, JsonValueSupport {
      * This method fully unescapes 2 char sequences as well as U escape sequences.
      * As a result of un-escaping, the resultant String may not be JSON conformant.
      */
-    private String unescape(Void unused) {
+    private String unescape() {
         // If no escapes exist, produce from doc directly without un-escaping
         if (!hasEscape) {
             var ret = toString(); // Also loads JSON String value
