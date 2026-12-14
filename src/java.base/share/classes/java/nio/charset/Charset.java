@@ -30,12 +30,15 @@ import jdk.internal.util.StaticProperty;
 import jdk.internal.vm.annotation.Stable;
 import sun.nio.cs.ThreadLocalCoders;
 
+import java.lang.invoke.ReflectiveAccessOnly;
 import java.nio.ByteBuffer;
 import java.nio.CharBuffer;
 import java.nio.charset.spi.CharsetProvider;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.Iterator;
+import java.util.Lazy;
+import java.util.LazyFieldInitializer;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -424,7 +427,7 @@ public abstract class Charset
     }
 
     /* The extended set of charsets */
-    private static final LazyConstant<List<CharsetProvider>> EXTENDED_PROVIDERS = LazyConstant.of(
+    private static final Supplier<List<CharsetProvider>> EXTENDED_PROVIDERS = Lazy.ofSupplier(
             new Supplier<>() { public List<CharsetProvider> get() { return extendedProviders0(); }});
 
     private static List<CharsetProvider> extendedProviders0() {
@@ -615,7 +618,7 @@ public abstract class Charset
         return Collections.unmodifiableSortedMap(m);
     }
 
-    private static final LazyConstant<Charset> defaultCharset = LazyConstant.of(
+    private static final Supplier<Charset> defaultCharset = Lazy.ofSupplier(
             new Supplier<>() { public Charset get() { return defaultCharset0(); }});
 
     private static Charset defaultCharset0() {
@@ -655,9 +658,15 @@ public abstract class Charset
     private final String name;
     @Stable
     private final String[] aliases;
-    @Stable
-    private final LazyConstant<Set<String>> aliasSet = LazyConstant.of(
-            new Supplier<>() { public Set<String> get() { return Set.of(aliases); }});
+    @ReflectiveAccessOnly
+    private Set<String> aliasSet;
+
+    // Charset instances are created during bootstrap, before initializer lookup is needed.
+    private static final class AliasSetHolder {
+        static final LazyFieldInitializer<Charset, Set<String>> INITIALIZER =
+                LazyFieldInitializer.of(Charset.class, Set.class, "aliasSet",
+                        charset -> Set.of(charset.aliases));
+    }
 
     /**
      * Initializes a new charset with the given canonical name and alias
@@ -709,7 +718,7 @@ public abstract class Charset
      * @return  An immutable set of this charset's aliases
      */
     public final Set<String> aliases() {
-        return aliasSet.get();
+        return AliasSetHolder.INITIALIZER.getOrCompute(this);
     }
 
     /**

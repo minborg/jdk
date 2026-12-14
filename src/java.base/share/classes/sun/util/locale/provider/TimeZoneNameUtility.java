@@ -28,6 +28,7 @@ package sun.util.locale.provider;
 import java.lang.ref.SoftReference;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
+import java.util.Lazy;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -35,6 +36,7 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.Supplier;
 import java.util.spi.TimeZoneNameProvider;
 import sun.util.calendar.ZoneInfo;
 import sun.util.cldr.CLDRLocaleProviderAdapter;
@@ -65,8 +67,8 @@ public final class TimeZoneNameUtility {
     /**
      * Explicit DST offset map
      */
-    private static final LazyConstant<Map<String, ZoneOffset>> explicitDstOffsets =
-        LazyConstant.of(TimeZoneNameUtility::initExplicitDstOffsets);
+    private static final Supplier<Map<String, ZoneOffset>> explicitDstOffsets =
+        Lazy.ofSupplier(TimeZoneNameUtility::initExplicitDstOffsets);
 
     /**
      * get time zone localized strings. Enumerate all keys.

@@ -43,6 +43,7 @@ package sun.util.resources;
 import java.util.Enumeration;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.Lazy;
 import java.util.Map;
 import java.util.Objects;
 import java.util.ResourceBundle;
@@ -119,7 +120,7 @@ public abstract class OpenListResourceBundle extends ResourceBundle {
         return new HashSet<>();
     }
 
-    private final LazyConstant<Map<String, Object>> lookup = LazyConstant.of(
+    private final Supplier<Map<String, Object>> lookup = Lazy.ofSupplier(
             new Supplier<>() { public Map<String, Object> get() { return lookup0(); }});
 
     private Map<String, Object> lookup0() {
@@ -134,7 +135,7 @@ public abstract class OpenListResourceBundle extends ResourceBundle {
         return temp;
     }
 
-    private final LazyConstant<Set<String>> keyset = LazyConstant.of(
+    private final Supplier<Set<String>> keyset = Lazy.ofSupplier(
             new Supplier<>() { public Set<String> get() { return keyset0(); }});
 
     private Set<String> keyset0() {

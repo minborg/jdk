@@ -23,8 +23,7 @@
 
 /*
  * @test
- * @summary Check LazyConstant and lazy collection constant folding
- * @modules java.base/jdk.internal.lang
+ * @summary Check lazy supplier and lazy collection constant folding
  * @library /test/lib /
  * @enablePreview
  * @run driver ${test.main.class}
@@ -38,6 +37,7 @@ import java.util.Lazy;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.Supplier;
 
 public class LazyConstantsIrTest {
 
@@ -55,7 +55,7 @@ public class LazyConstantsIrTest {
 
     static final int THE_VALUE = 42;
 
-    static final LazyConstant<Integer> LAZY_CONSTANT = LazyConstant.of(() -> THE_VALUE);
+    static final Supplier<Integer> LAZY_SUPPLIER = Lazy.ofSupplier(() -> THE_VALUE);
     static final List<Integer> LAZY_LIST = Lazy.ofList(Lazy.Mode.AT_MOST_ONCE, 1, _ -> THE_VALUE);
     static final Set<Integer> LAZY_SET = Lazy.ofSet(Lazy.Mode.AT_MOST_ONCE, Set.of(THE_VALUE), _ -> true);
     static final Map<Integer, Integer> LAZY_MAP = Lazy.ofMap(Lazy.Mode.AT_MOST_ONCE, Set.of(0), _ -> THE_VALUE);
@@ -65,12 +65,12 @@ public class LazyConstantsIrTest {
     //  * Access should be folded.
     //  * No barriers expected for a folded access (as opposed to a non-folded).
 
-    // Lazy constant
+    // Lazy supplier
 
     @Test
     @IR(failOn = { IRNode.LOAD, IRNode.MEMBAR })
-    static int foldLazyConstantGet() {
-        return LAZY_CONSTANT.get();
+    static int foldLazySupplierGet() {
+        return LAZY_SUPPLIER.get();
     }
 
     // Lazy list

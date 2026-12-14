@@ -32,7 +32,6 @@ import java.util.function.Supplier;
 
 import jdk.internal.foreign.Utils;
 import jdk.internal.javac.PreviewFeature;
-import jdk.internal.lang.LazyConstantImpl;
 
 /**
  * Factory methods for lazy suppliers and lazy unmodifiable collections.
@@ -51,10 +50,32 @@ import jdk.internal.lang.LazyConstantImpl;
  * For access to caller-owned fields, use {@link LazyFieldInitializer}.
  *
  * <h2 id="policies">Computation modes</h2>
+ * <table class="striped">
+ * <caption>Mode behavior for a single cached result</caption>
+ * <thead>
+ * <tr><th scope="col">Mode</th>
+ *     <th scope="col">Computing function</th>
+ *     <th scope="col">{@linkplain ##failures Failure}</th>
+ *     <th scope="col">{@linkplain ##recursion Recursive access}</th></tr>
+ * </thead>
+ * <tbody>
+ * <tr><th scope="row">{@link Mode#RACE_TO_PUBLISH RACE_TO_PUBLISH}</th>
+ *     <td>Calls may overlap. The first installed value wins.</td>
+ *     <td>Propagated. Another access may retry while the result is uninitialized.</td>
+ *     <td>Unchecked</td></tr>
+ * <tr><th scope="row">{@link Mode#SERIALIZED SERIALIZED}</th>
+ *     <td>One call at a time</td>
+ *     <td>Propagated. Another access may retry while the result is uninitialized.</td>
+ *     <td>Throws {@link IllegalStateException}</td></tr>
+ * <tr><th scope="row">{@link Mode#AT_MOST_ONCE AT_MOST_ONCE} (default)</th>
+ *     <td>At most one call</td>
+ *     <td>Recorded. Access throws {@link NoSuchElementException}.</td>
+ *     <td>Throws {@link IllegalStateException}</td></tr>
+ * </tbody>
+ * </table>
+ * <p>
+ * Here are the details of the various modes:
  * <ul>
- * <li>With {@link Mode#AT_MOST_ONCE}, the computing function is invoked
- *     at most once per result. Competing accesses wait for that computation and
- *     observe its installed value or recorded failure.</li>
  * <li>With {@link Mode#RACE_TO_PUBLISH}, computations for the same result
  *     may overlap. Installation is atomic, and the first value installed wins.
  *     The computing function must tolerate repeated and concurrent execution
@@ -64,6 +85,9 @@ import jdk.internal.lang.LazyConstantImpl;
  * <li>With {@link Mode#SERIALIZED}, one thread at a time computes a given result.
  *     After a failure, a waiting or later access may retry. After a successful
  *     computation, all accesses use the installed value.</li>
+ * <li>With {@link Mode#AT_MOST_ONCE}, the computing function is invoked
+ *     at most once per result. Competing accesses wait for that computation and
+ *     observe its installed value or recorded failure.</li>
  * </ul>
  *
  * <h2 id="thread-safety">Thread safety and memory effects</h2>
@@ -170,12 +194,6 @@ public final class Lazy {
      * @since 29
      */
     public enum Mode {
-        /**
-         * Invoke the computing function at most once per result. Install the
-         * value or record the failure. A recursive access to the same result by the
-         * computing thread throws {@link IllegalStateException}.
-         */
-        AT_MOST_ONCE,
 
         /**
          * Allow computations to race to install a value. Successful accesses
@@ -190,7 +208,15 @@ public final class Lazy {
          * A recursive access to the same result by the computing thread throws
          * {@link IllegalStateException}.
          */
-        SERIALIZED
+        SERIALIZED,
+
+        /**
+         * Invoke the computing function at most once per result. Install the
+         * value or record the failure. A recursive access to the same result by the
+         * computing thread throws {@link IllegalStateException}.
+         */
+        AT_MOST_ONCE
+
     }
 
     /**
@@ -247,7 +273,7 @@ public final class Lazy {
         Objects.requireNonNull(mode);
         Objects.requireNonNull(computingFunction);
         if (mode == Mode.AT_MOST_ONCE) {
-            return LazyConstantImpl.ofLazy(computingFunction);
+            return new AtMostOnceSupplier<>(computingFunction);
         }
         var result = LazyCollections.ofLazyList(mode, 1, _ -> computingFunction.get());
         return () -> result.get(0);

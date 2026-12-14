@@ -28,6 +28,7 @@ package sun.util.resources;
 import java.io.InputStream;
 import java.util.Collections;
 import java.util.Enumeration;
+import java.util.Lazy;
 import java.util.ResourceBundle;
 import java.util.Set;
 import java.util.function.Supplier;
@@ -50,7 +51,7 @@ public abstract class BreakIteratorResourceBundle extends ResourceBundle {
     // those keys must be added to NON_DATA_KEYS.
     private static final Set<String> NON_DATA_KEYS = Set.of("BreakIteratorClasses");
 
-    private final LazyConstant<Set<String>> keys = LazyConstant.of(
+    private final Supplier<Set<String>> keys = Lazy.ofSupplier(
             new Supplier<>() { public Set<String> get() { return keys0(); }});
 
     private Set<String> keys0() {

@@ -39,9 +39,7 @@ import jdk.internal.util.lazy.LazyFieldInitializerImpl.LazyFieldAccess;
 
 /**
  * An initializer that computes and installs a value in a caller-owned field on
- * first use. For an array field, the initializer initializes the array
- * reference. Any restrictions on element access still apply, including when
- * accessing the array through an alias.
+ * first use.
  * <p>
  * For storage managed by the library, see {@link Lazy#ofSupplier(Supplier)},
  * {@link Lazy#ofList(int, java.util.function.IntFunction)},
@@ -108,16 +106,63 @@ import jdk.internal.util.lazy.LazyFieldInitializerImpl.LazyFieldAccess;
  * installations remain available. On a serialized miss, the one supplied monitor
  * covers every stage reached.
  * <p>
+ * For example, suppose a {@code Document} has a {@code header} field, and its
+ * nested {@code Header} class has a {@code title} field. Both fields are
+ * annotated with {@link ReflectiveAccessOnly}. The following members of
+ * {@code Document} let a caller read the title starting from the document:
+ * {@snippet lang = java:
+ * private static final LazyFieldInitializer<Document, Header> HEADER =
+ *         LazyFieldInitializer.of(
+ *                 Document.class,         // Receiver type
+ *                 Header.class,           // Field type
+ *                 "header",               // Field name
+ *                 Document::parseHeader); // Computing function
+ *
+ * private static final LazyFieldInitializer<Header, String> TITLE =
+ *         LazyFieldInitializer.of(
+ *                 Header.class,           // Receiver type
+ *                 String.class,           // Field type
+ *                 "title",                // Field name
+ *                 Header::decodeTitle);   // Computing function
+ *
+ * private static final LazyFieldInitializer<Document, String> DOCUMENT_TITLE =
+ *         HEADER.andThen(TITLE); // Next initializer, applied to the installed header
+ *
+ * Optional<String> cachedTitle() {
+ *     return DOCUMENT_TITLE.get(this);          // Empty if either field is uninitialized
+ * }
+ *
+ * String title() {
+ *     return DOCUMENT_TITLE.getOrCompute(this); // Parse or decode only as needed
+ * }
+ * }
+ * <p>
+ * If only the header is installed, {@code cachedTitle()} returns
+ * {@code Optional.empty()} without invoking either computing function.
+ * Calling {@code title()} then invokes {@code decodeTitle()} on that same
+ * header without parsing the document again.
+ * <p>
  * If the initializer returns an array, a
  * {@linkplain MethodHandles#arrayElementVarHandle(Class) VarHandle for its elements}
  * can read a stable element with {@link VarHandle#getStable getStable} or
  * {@link VarHandle#getStableAcquire getStableAcquire}. For an array of
  * arbitrary rank, start with the array returned by the initializer and pass
- * each subarray to the element handle for the next dimension. Each read
- * observes the selected element. Elements initialized after publication of
- * the outer array need their own publication if shared across threads, for
- * example a {@link VarHandle#setRelease release write} paired with a stable
- * acquire read.
+ * each subarray to the element handle for the next dimension.
+ * <p>
+ * If installation of an element already happens-before the element read,
+ * {@link VarHandle#getStable getStable} suffices. For example, when the
+ * initializer fills the array before publishing it, a reader that acquires
+ * the array through the initializer can use plain stable reads for those elements.
+ * <p>
+ * If threads compete to initialize an element after the outer array has been
+ * published, they can install a non-null reference with
+ * {@link VarHandle#compareAndSet compareAndSet(array, index, null, candidate)}.
+ * Only the successful call writes the element. A reader that relies on that
+ * call for publication uses
+ * {@link VarHandle#getStableAcquire getStableAcquire(array, index)} on the
+ * same element. When the read returns the installed reference, actions in the
+ * installing thread before the successful call happen-before actions in the
+ * reading thread after the read.
  *
  * <h2 id="memory-effects">Memory effects and storage ownership</h2>
  * Access methods read each field with acquire semantics. A successful
@@ -142,8 +187,10 @@ import jdk.internal.util.lazy.LazyFieldInitializerImpl.LazyFieldAccess;
  *
  *     private static final LazyFieldInitializer<StringCache, String> VALUE =
  *             LazyFieldInitializer.of(
- *                     StringCache.class, String.class, "value",
- *                     _ -> "Some value");
+ *                     StringCache.class,   // Receiver type
+ *                     String.class,        // Field type
+ *                     "value",             // Field name
+ *                     _ -> "Some value");  // Computing function
  *
  *     @ReflectiveAccessOnly
  *     private String value;
@@ -165,8 +212,11 @@ import jdk.internal.util.lazy.LazyFieldInitializerImpl.LazyFieldAccess;
  * }
  *
  * private static final LazyFieldInitializer<StringCache, String> VALUE =
- *         LazyFieldInitializer.of(StringCache.class, String.class, "value",
- *                 cache -> cache.config.prefix() + cache.config.number());
+ *         LazyFieldInitializer.of(
+ *                 StringCache.class,   // Receiver type
+ *                 String.class,        // Field type
+ *                 "value",             // Field name
+ *                 cache -> cache.config.prefix() + cache.config.number()); // Computing function
  * }
  * A static cache uses a supplier and passes {@code null} as the receiver.
  * {@snippet lang = java:
@@ -179,8 +229,10 @@ import jdk.internal.util.lazy.LazyFieldInitializerImpl.LazyFieldAccess;
  *
  *     private static final LazyFieldInitializer<Void, String> VALUE =
  *             LazyFieldInitializer.ofStatic(
- *                     StaticStringCache.class, String.class, "value",
- *                     () -> "Some value");
+ *                     StaticStringCache.class, // Field owner
+ *                     String.class,            // Field type
+ *                     "value",                 // Field name
+ *                     () -> "Some value");     // Computing function
  *
  *     public static String get() {
  *         return VALUE.getOrCompute(null);
@@ -199,8 +251,13 @@ import jdk.internal.util.lazy.LazyFieldInitializerImpl.LazyFieldAccess;
  * class LazyArrayCache {
  *     private static final LazyFieldInitializer<LazyArrayCache, int[][]> TABLE =
  *             LazyFieldInitializer.of(
- *                     LazyArrayCache.class, int[][].class, "table",
- *                     _ -> new int[][] {{1}, {1, 1}, {1, 2, 1}, {1, 3, 3, 1}});
+ *                     LazyArrayCache.class,  // Receiver type
+ *                     int[][].class,         // Field type
+ *                     "table",               // Field name
+ *                     _ -> new int[][] {{1}, // Pascal's triangle
+ *                                     {1, 1},
+ *                                    {1, 2, 1},
+ *                                   {1, 3, 3, 1}}); // Computing function
  *     private static final VarHandle ROW = MethodHandles.arrayElementVarHandle(int[][].class);
  *     private static final VarHandle CELL = MethodHandles.arrayElementVarHandle(int[].class);
  *
@@ -208,7 +265,7 @@ import jdk.internal.util.lazy.LazyFieldInitializerImpl.LazyFieldAccess;
  *     private int[][] table;
  *
  *     int valueAt(int row, int column) {
- *         int[][] rows = TABLE.getOrComputeSerialized(this, this);
+ *         int[][] rows = TABLE.getOrComputeSerialized(this, this); // Use `this` as monitor
  *         int[] cells = (int[]) ROW.getStable(rows, row);
  *         return (int) CELL.getStable(cells, column);
  *     }
@@ -229,8 +286,10 @@ import jdk.internal.util.lazy.LazyFieldInitializerImpl.LazyFieldAccess;
  *
  *     private static final LazyFieldInitializer<ConfigurationText, String> CONTENTS =
  *             LazyFieldInitializer.of(
- *                     ConfigurationText.class, String.class, "contents",
- *                     text -> read(text.source));
+ *                     ConfigurationText.class, // Receiver type
+ *                     String.class,            // Field type
+ *                     "contents",              // Field name
+ *                     text -> read(text.source)); // Computing function
  *
  *     private final Path source;
  *     private final Object monitor = new Object();
@@ -271,8 +330,10 @@ import jdk.internal.util.lazy.LazyFieldInitializerImpl.LazyFieldAccess;
  *
  *     private static final LazyFieldInitializer<LazySupplier<?>, Object> VALUE =
  *             LazyFieldInitializer.of(
- *                     LazySupplier.class, Object.class, "value",
- *                     LazySupplier::compute);
+ *                     LazySupplier.class,      // Receiver type
+ *                     Object.class,            // Field type
+ *                     "value",                 // Field name
+ *                     LazySupplier::compute);  // Computing function
  *
  *     private final Object mutex = new Object();
  *
@@ -337,6 +398,7 @@ import jdk.internal.util.lazy.LazyFieldInitializerImpl.LazyFieldAccess;
  */
 @PreviewFeature(feature = PreviewFeature.Feature.LAZY_CONSTANTS)
 public sealed interface LazyFieldInitializer<T, R> permits LazyFieldAccess {
+
     /**
      * {@return a lazy initializer for an instance field}
      *

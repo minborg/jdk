@@ -26,6 +26,7 @@
 package java.io;
 
 import java.nio.charset.Charset;
+import java.util.Lazy;
 import java.util.Locale;
 import java.util.function.Supplier;
 
@@ -39,15 +40,15 @@ import jdk.internal.io.JdkConsole;
 @ValueBased
 final class ProxyingConsole extends Console {
     private final JdkConsole delegate;
-    private final LazyConstant<Reader> reader =
-        LazyConstant.of(new Supplier<>(){
+    private final Supplier<Reader> reader =
+        Lazy.ofSupplier(new Supplier<>(){
             @Override
             public Reader get() {
                 return new WrappingReader(delegate.reader());
             }
         });
-    private final LazyConstant<PrintWriter> printWriter =
-        LazyConstant.of(new Supplier<>() {
+    private final Supplier<PrintWriter> printWriter =
+        Lazy.ofSupplier(new Supplier<>() {
             @Override
             public PrintWriter get() {
                 return new WrappingWriter(delegate.writer());

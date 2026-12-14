@@ -52,6 +52,7 @@ import java.util.Arrays;
 import java.util.Calendar;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.Lazy;
 import java.util.LazyFieldInitializer;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -63,6 +64,7 @@ import java.util.Set;
 import java.util.TimeZone;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentMap;
+import java.util.function.Supplier;
 import java.util.regex.Pattern;
 import java.util.stream.Stream;
 
@@ -134,8 +136,8 @@ public class LocaleResources {
 
     // Input Skeleton map for "preferred" and "allowed"
     // Map<"preferred"/"allowed", Map<"region", "skeleton">>
-    private static final LazyConstant<Map<String, Map<String, String>>> INPUT_SKELETONS =
-        LazyConstant.of(LocaleResources::initSkeletons);
+    private static final Supplier<Map<String, Map<String, String>>> INPUT_SKELETONS =
+        Lazy.ofSupplier(LocaleResources::initSkeletons);
 
     // Skeletons for "j" and "C" input skeleton symbols for this locale
     @ReflectiveAccessOnly

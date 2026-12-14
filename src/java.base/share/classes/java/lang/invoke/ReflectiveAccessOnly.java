@@ -67,6 +67,10 @@ import jdk.internal.javac.PreviewFeature;
  * <p>
  * The annotation does not change access-control rules for reflective or indirect
  * access. It does not itself provide synchronization or memory-ordering effects.
+ * Indirect access alone does not establish that a field or array element is
+ * stable. Callers using a {@linkplain VarHandle##stable-reads stable read}
+ * must ensure that, once a non-default value is installed, no further writes
+ * are made to that location, even through a {@code VarHandle}.
  *
  * @implNote With {@code -Xlint:reflective-access-only}, {@code javac} warns about
  * direct uses of a restricted declaration and about indexing a restricted array

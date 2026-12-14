@@ -984,8 +984,8 @@ public final class Locale implements Cloneable, Serializable {
         }
     }
 
-    private static final LazyConstant<ReferencedKeyMap<Object, Locale>> LOCALE_CACHE =
-            LazyConstant.of(new Supplier<>() {
+    private static final Supplier<ReferencedKeyMap<Object, Locale>> LOCALE_CACHE =
+            Lazy.ofSupplier(new Supplier<>() {
                 @Override
                 public ReferencedKeyMap<Object, Locale> get() {
                     return ReferencedKeyMap.create(true, ReferencedKeyMap.concurrentHashMapSupplier());

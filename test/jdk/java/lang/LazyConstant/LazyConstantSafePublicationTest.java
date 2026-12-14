@@ -22,29 +22,24 @@
  */
 
 /* @test
- * @summary Basic tests for making sure ComputedConstant publishes values safely
- * @modules java.base/jdk.internal.misc
- * @modules java.base/jdk.internal.lang
+ * @summary Check that a lazy supplier safely publishes its result
  * @library /test/lib
  * @enablePreview
  * @run junit LazyConstantSafePublicationTest
  */
 
-import jdk.internal.lang.LazyConstantImpl;
 import jdk.test.lib.Utils;
 import org.junit.jupiter.api.Test;
 
 import java.util.Arrays;
+import java.util.Lazy;
 import java.util.List;
 import java.util.Objects;
-import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.AtomicReference;
-import java.lang.LazyConstant;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.Supplier;
 import java.util.stream.Collectors;
 import java.util.stream.IntStream;
-import java.util.stream.Stream;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -55,7 +50,7 @@ final class LazyConstantSafePublicationTest {
 
     static final class Holder {
         // These are non-final fields but should be seen
-        // fully initialized thanks to the HB properties of ComputedConstants.
+        // fully initialized after the supplier publishes its result.
         int a, b, c, d, e;
 
         Holder() {
@@ -65,46 +60,51 @@ final class LazyConstantSafePublicationTest {
 
     static final class Consumer implements Runnable {
 
-        final LazyConstantImpl<Holder>[] constants;
+        final List<Supplier<Holder>> suppliers;
+        final AtomicInteger publishedCount;
         final int[] observations = new int[SIZE];
         int i = 0;
 
-        public Consumer(LazyConstantImpl<Holder>[] constants) {
-            this.constants = constants;
+        Consumer(List<Supplier<Holder>> suppliers, AtomicInteger publishedCount) {
+            this.suppliers = suppliers;
+            this.publishedCount = publishedCount;
         }
 
         @Override
         public void run() {
             for (; i < SIZE; i++) {
-                LazyConstantImpl<Holder> s = constants[i];
-                Holder h;
-                // Wait until the ComputedConstant has a holder value
-                while ((h = s.orElse(null)) == null) { Thread.onSpinWait();}
+                // Opaque polling lets the producer initialize the supplier without
+                // providing a separate happens-before edge for the holder's fields.
+                while (publishedCount.getOpaque() <= i) {
+                    Thread.onSpinWait();
+                }
+                Holder h = suppliers.get(i).get();
                 int a = h.a;
                 int b = h.b;
                 int c = h.c;
                 int d = h.d;
                 int e = h.e;
-                observations[i] = a + (b << 1) + (c << 2) + (c << 3) + (d << 4) + (e << 5);
+                observations[i] = a + (b << 1) + (c << 2) + (d << 3) + (e << 4);
             }
         }
     }
 
     static final class Producer implements Runnable {
 
-        final LazyConstantImpl<Holder>[] constants;
+        final List<Supplier<Holder>> suppliers;
+        final AtomicInteger publishedCount;
 
-        public Producer(LazyConstantImpl<Holder>[] constants) {
-            this.constants = constants;
+        Producer(List<Supplier<Holder>> suppliers, AtomicInteger publishedCount) {
+            this.suppliers = suppliers;
+            this.publishedCount = publishedCount;
         }
 
         @Override
         public void run() {
-            LazyConstantImpl<Holder> s;
             long deadlineNs = System.nanoTime();
             for (int i = 0; i < SIZE; i++) {
-                s = constants[i];
-                s.get();
+                suppliers.get(i).get();
+                publishedCount.setOpaque(i + 1);
                 deadlineNs += Utils.adjustTimeout(1000L);
                 while (System.nanoTime() < deadlineNs) {
                     Thread.onSpinWait();
@@ -115,9 +115,12 @@ final class LazyConstantSafePublicationTest {
 
     @Test
     void mainTest() {
-        final LazyConstantImpl<Holder>[] constants = constants();
+        List<Supplier<Holder>> suppliers = IntStream.range(0, SIZE)
+                .mapToObj(_ -> Lazy.ofSupplier(Holder::new))
+                .toList();
+        AtomicInteger publishedCount = new AtomicInteger();
         List<Consumer> consumers = IntStream.range(0, THREADS)
-                .mapToObj(_ -> new Consumer(constants))
+                .mapToObj(_ -> new Consumer(suppliers, publishedCount))
                 .toList();
 
         List<Thread> consumersThreads = IntStream.range(0, THREADS)
@@ -126,16 +129,16 @@ final class LazyConstantSafePublicationTest {
                         .start(consumers.get(i)))
                 .toList();
 
-        Producer producer = new Producer(constants);
+        Producer producer = new Producer(suppliers, publishedCount);
 
         Thread producerThread = Thread.ofPlatform()
                 .name("Producer Thread")
                 .start(producer);
 
-        join(constants, consumers, producerThread);
-        join(constants, consumers, consumersThreads.toArray(Thread[]::new));
+        join(publishedCount, consumers, producerThread);
+        join(publishedCount, consumers, consumersThreads.toArray(Thread[]::new));
 
-        int[] histogram = new int[64];
+        int[] histogram = new int[32];
         for (Consumer consumer : consumers) {
             for (int i = 0; i < SIZE; i++) {
                 histogram[consumer.observations[i]]++;
@@ -143,15 +146,15 @@ final class LazyConstantSafePublicationTest {
         }
 
         // unless a = 1, ..., e = 1, zero observations should be seen
-        for (int i = 0; i < 63; i++) {
+        for (int i = 0; i < 31; i++) {
             assertEquals(0, histogram[i]);
         }
-        // a = 1, ..., e = 1 : index 2^5-1 = 63
+        // a = 1, ..., e = 1 : index 2^5-1 = 31
         // All observations should end up in this bucket
-        assertEquals(THREADS * SIZE, histogram[63]);
+        assertEquals(THREADS * SIZE, histogram[31]);
     }
 
-    static void join(final LazyConstantImpl<Holder>[] constants, List<Consumer> consumers, Thread... threads) {
+    static void join(AtomicInteger publishedCount, List<Consumer> consumers, Thread... threads) {
         try {
             for (Thread t:threads) {
                 long deadline = System.nanoTime() + Utils.adjustTimeout(TimeUnit.MINUTES.toNanos(4));
@@ -167,12 +170,7 @@ final class LazyConstantSafePublicationTest {
                         }
                     }
                     if (System.nanoTime() > deadline) {
-                        long nonNulls = CompletableFuture.supplyAsync(() ->
-                                Arrays.stream(constants)
-                                        .map(s -> s.orElse(null))
-                                        .filter(Objects::nonNull)
-                                        .count(), Executors.newSingleThreadExecutor()).join();
-                        fail("Giving up! Set lazy constants seen by a new thread: " + nonNulls);
+                        fail("Giving up! Supplier results published: " + publishedCount.getOpaque());
                     }
                 }
             }
@@ -180,14 +178,4 @@ final class LazyConstantSafePublicationTest {
             fail(ie);
         }
     }
-
-    static LazyConstantImpl<Holder>[] constants() {
-        @SuppressWarnings("unchecked")
-        LazyConstantImpl<Holder>[] constants = (LazyConstantImpl<Holder>[]) new LazyConstantImpl[SIZE];
-        for (int i = 0; i < SIZE; i++) {
-            constants[i] = LazyConstantImpl.ofLazy(Holder::new);
-        }
-        return constants;
-    }
-
 }

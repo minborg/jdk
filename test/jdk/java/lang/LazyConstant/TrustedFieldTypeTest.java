@@ -23,15 +23,12 @@
 
 /* @test
  * @summary Basic tests for TrustedFieldType implementations
- * @modules jdk.unsupported/sun.misc
- * @modules java.base/jdk.internal.lang
  * @modules java.base/jdk.internal.misc
  * @enablePreview
- * @run junit/othervm --add-opens java.base/jdk.internal.lang=ALL-UNNAMED -Dopens=true TrustedFieldTypeTest
+ * @run junit/othervm --add-opens java.base/java.util=ALL-UNNAMED -Dopens=true TrustedFieldTypeTest
  * @run junit/othervm -Dopens=false TrustedFieldTypeTest
  */
 
-import jdk.internal.lang.LazyConstantImpl;
 import jdk.internal.misc.Unsafe;
 import org.junit.jupiter.api.Test;
 
@@ -39,7 +36,7 @@ import java.lang.invoke.MethodHandles;
 import java.lang.invoke.VarHandle;
 import java.lang.reflect.Field;
 import java.lang.reflect.InaccessibleObjectException;
-import java.lang.LazyConstant;
+import java.util.Lazy;
 import java.util.function.Supplier;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -53,45 +50,45 @@ final class TrustedFieldTypeTest {
     void varHandle() throws NoSuchFieldException, IllegalAccessException {
         MethodHandles.Lookup lookup = MethodHandles.lookup();
 
-        LazyConstant<Integer> originalValue = LazyConstant.of(SUPPLIER);
+        Supplier<Integer> originalValue = Lazy.ofSupplier(SUPPLIER);
         @SuppressWarnings("unchecked")
-        LazyConstant<Integer>[] originalArrayValue = new LazyConstant[10];
+        Supplier<Integer>[] originalArrayValue = new Supplier[10];
 
         final class Holder {
-            private final LazyConstant<Integer> value = originalValue;
+            private final Supplier<Integer> value = originalValue;
         }
         final class ArrayHolder {
-            private final LazyConstant<Integer>[] array = originalArrayValue;
+            private final Supplier<Integer>[] array = originalArrayValue;
         }
 
 
-        VarHandle valueVarHandle = lookup.findVarHandle(Holder.class, "value", LazyConstant.class);
+        VarHandle valueVarHandle = lookup.findVarHandle(Holder.class, "value", Supplier.class);
         Holder holder = new Holder();
 
         assertThrows(UnsupportedOperationException.class, () ->
-                valueVarHandle.set(holder, LazyConstant.of(SUPPLIER))
+                valueVarHandle.set(holder, Lazy.ofSupplier(SUPPLIER))
         );
 
         assertThrows(UnsupportedOperationException.class, () ->
-                valueVarHandle.compareAndSet(holder, originalValue, LazyConstant.of(SUPPLIER))
+                valueVarHandle.compareAndSet(holder, originalValue, Lazy.ofSupplier(SUPPLIER))
         );
 
-        VarHandle arrayVarHandle = lookup.findVarHandle(ArrayHolder.class, "array", LazyConstant[].class);
+        VarHandle arrayVarHandle = lookup.findVarHandle(ArrayHolder.class, "array", Supplier[].class);
         ArrayHolder arrayHolder = new ArrayHolder();
 
         assertThrows(UnsupportedOperationException.class, () ->
-                arrayVarHandle.set(arrayHolder, new LazyConstant[1])
+                arrayVarHandle.set(arrayHolder, new Supplier[1])
         );
 
         assertThrows(UnsupportedOperationException.class, () ->
-                arrayVarHandle.compareAndSet(arrayHolder, originalArrayValue, new LazyConstant[1])
+                arrayVarHandle.compareAndSet(arrayHolder, originalArrayValue, new Supplier[1])
         );
 
     }
 
     @Test
     void updateComputedConstantContentVia_j_i_m_Unsafe() {
-        LazyConstant<Integer> lazyConstant = LazyConstant.of(SUPPLIER);
+        Supplier<Integer> lazyConstant = Lazy.ofSupplier(SUPPLIER);
         lazyConstant.get();
         jdk.internal.misc.Unsafe unsafe = Unsafe.getUnsafe();
 
@@ -107,12 +104,12 @@ final class TrustedFieldTypeTest {
     @Test
     void updateComputedConstantContentViaSetAccessible() throws NoSuchFieldException, IllegalAccessException {
 
+        Supplier<Integer> lazyConstant = Lazy.ofSupplier(SUPPLIER);
+        Field field = lazyConstant.getClass().getDeclaredField("constant");
         if (Boolean.getBoolean("opens")) {
             // Unfortunately, add-opens allows direct access to the `value` field
-            Field field = LazyConstantImpl.class.getDeclaredField("constant");
             field.setAccessible(true);
 
-            LazyConstant<Integer> lazyConstant = LazyConstant.of(SUPPLIER);
             lazyConstant.get();
 
             Object oldData = field.get(lazyConstant);
@@ -121,7 +118,6 @@ final class TrustedFieldTypeTest {
             field.set(lazyConstant, 13);
             assertEquals(13, lazyConstant.get());
         } else {
-            Field field = LazyConstantImpl.class.getDeclaredField("constant");
             assertThrows(InaccessibleObjectException.class, ()-> field.setAccessible(true));
         }
     }

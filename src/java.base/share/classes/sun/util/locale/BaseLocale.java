@@ -38,6 +38,7 @@ import jdk.internal.vm.annotation.AOTRuntimeSetup;
 import jdk.internal.vm.annotation.AOTSafeClassInitializer;
 import jdk.internal.vm.annotation.Stable;
 
+import java.util.Lazy;
 import java.util.StringJoiner;
 import java.util.function.Supplier;
 
@@ -95,7 +96,7 @@ public final class BaseLocale {
     }
 
     // Interned BaseLocale cache
-    @Stable private static LazyConstant<ReferencedKeySet<BaseLocale>> CACHE;
+    @Stable private static Supplier<ReferencedKeySet<BaseLocale>> CACHE;
     static {
         runtimeSetup();
     }
@@ -103,7 +104,7 @@ public final class BaseLocale {
     @AOTRuntimeSetup
     private static void runtimeSetup() {
         CACHE =
-            LazyConstant.of(new Supplier<>() {
+            Lazy.ofSupplier(new Supplier<>() {
                 @Override
                 public ReferencedKeySet<BaseLocale> get() {
                     return ReferencedKeySet.create(true, ReferencedKeySet.concurrentHashMapSupplier());

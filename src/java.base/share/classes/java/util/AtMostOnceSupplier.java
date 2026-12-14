@@ -23,7 +23,7 @@
  * questions.
  */
 
-package jdk.internal.lang;
+package java.util;
 
 import jdk.internal.misc.Unsafe;
 import jdk.internal.vm.annotation.AOTSafeClassInitializer;
@@ -31,26 +31,24 @@ import jdk.internal.vm.annotation.DontInline;
 import jdk.internal.vm.annotation.ForceInline;
 import jdk.internal.vm.annotation.Stable;
 
-import java.util.NoSuchElementException;
-import java.util.Objects;
 import java.util.function.Supplier;
 
 /**
- * The sole implementation of the LazyConstant interface.
+ * A lazy supplier for {@link Lazy.Mode#AT_MOST_ONCE}.
  *
- * @param <T> type of the constant
+ * @param <T> type of the result
  * @implNote This implementation can be used early in the boot sequence as it does not
  * rely on reflection, MethodHandles, Streams etc.
  */
 @AOTSafeClassInitializer
-public final class LazyConstantImpl<T> implements LazyConstant<T> {
+final class AtMostOnceSupplier<T> implements Supplier<T> {
 
-    // Unsafe allows `LazyConstant` instances to be used early in the boot sequence
+    // Unsafe allows lazy suppliers to be used early in the boot sequence
     private static final Unsafe UNSAFE = Unsafe.getUnsafe();
 
     // Unsafe offset for access of the `constant` field
     private static final long CONSTANT_OFFSET =
-            UNSAFE.objectFieldOffset(LazyConstantImpl.class, "constant");
+            UNSAFE.objectFieldOffset(AtMostOnceSupplier.class, "constant");
 
     // Generally, fields annotated with `@Stable` are accessed by the JVM using special
     // memory semantics rules (see `parse.hpp` and `parse(1|2|3).cpp`).
@@ -68,7 +66,7 @@ public final class LazyConstantImpl<T> implements LazyConstant<T> {
     private final Object mutex = new Object();
 
     // Underlying computing function to be used to compute the `constant` field.
-    // The field needs to be `volatile` as a lazy constant can be
+    // The field needs to be `volatile` as a lazy supplier can be
     // created by one thread and computed by another thread.
     // After the function is successfully invoked, the field is set to
     // `null` to allow the function to be collected. If the function fails, the field is
@@ -76,7 +74,7 @@ public final class LazyConstantImpl<T> implements LazyConstant<T> {
     // exception class as that would have pinned the class loader of the exception.
     private volatile Object computingFunctionOrExceptionType;
 
-    private LazyConstantImpl(Supplier<? extends T> computingFunction) {
+    AtMostOnceSupplier(Supplier<? extends T> computingFunction) {
         this.computingFunctionOrExceptionType = computingFunction;
     }
 
@@ -122,16 +120,9 @@ public final class LazyConstantImpl<T> implements LazyConstant<T> {
         }
     }
 
-    static NoSuchElementException unableToAccessConstant(String exceptionType, Throwable cause) {
-        return new NoSuchElementException("Unable to access the constant because " +
+    private static NoSuchElementException unableToAccessConstant(String exceptionType, Throwable cause) {
+        return new NoSuchElementException("Unable to access the lazy supplier because " +
                 exceptionType + " was thrown at initial computation", cause);
-    }
-
-    // For testing only
-    @ForceInline
-    public T orElse(T other) {
-        final T t = getAcquire();
-        return (t == null) ? other : t;
     }
 
     @Override
@@ -142,7 +133,7 @@ public final class LazyConstantImpl<T> implements LazyConstant<T> {
     private String toStringSuffix() {
         final T t = getAcquire();
         if (t == this) {
-            return "(this LazyConstant)";
+            return "(this supplier)";
         } else if (t != null) {
             return t.toString();
         } else {
@@ -155,26 +146,13 @@ public final class LazyConstantImpl<T> implements LazyConstant<T> {
                         : "failed with=" + cf;
             }
             // As we know `computingFunction` is `null` or via a volatile read, we
-            // can now be sure that this lazy constant is initialized
+            // can now be sure that this lazy supplier is initialized
             return getAcquire().toString();
         }
     }
 
 
-    // Discussion on the memory semantics used.
-    // ----------------------------------------
-    // Using acquire/release semantics on the `constant` field is the cheapest way to
-    // establish a happens-before (HB) relation between load and store operations. Every
-    // implementation of a method defined in the interface `LazyConstant` except
-    // `equals()` starts with a load of the `constant` field using acquire semantics.
-    //
-    // If the underlying supplier was guaranteed to always create a new object,
-    // a fence after creation and subsequent plain loads would suffice to ensure
-    // new objects' state are always correctly observed. However, no such restriction is
-    // imposed on the underlying supplier. Hence, the docs state there should be an
-    // HB relation meaning we will have to pay a price (on certain platforms) on every
-    // `get()` operation that is not constant-folded.
-
+    // The acquire read pairs with publication of the computed result.
     @SuppressWarnings("unchecked")
     @ForceInline
     private T getAcquire() {
@@ -187,11 +165,11 @@ public final class LazyConstantImpl<T> implements LazyConstant<T> {
 
     private void preventReentry() {
         if (Thread.holdsLock(mutex)) {
-            throw new IllegalStateException("Recursive invocation of a LazyConstant's computing function: " + isolateToString(computingFunctionOrExceptionType));
+            throw new IllegalStateException("Recursive invocation of a lazy supplier's computing function: " + isolateToString(computingFunctionOrExceptionType));
         }
     }
 
-    public static String isolateToString(Object input) {
+    private static String isolateToString(Object input) {
         // Protect against user-controlled `input.toString` methods that might throw or recurse.
         try {
             return input.toString();
@@ -199,11 +177,4 @@ public final class LazyConstantImpl<T> implements LazyConstant<T> {
             return Objects.toIdentityString(input);
         }
     }
-
-    // Factory
-
-    public static <T> LazyConstantImpl<T> ofLazy(Supplier<? extends T> computingFunction) {
-        return new LazyConstantImpl<>(computingFunction);
-    }
-
 }
