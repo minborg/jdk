@@ -44,20 +44,44 @@ import jdk.internal.util.lazy.LazyFieldInitializerImpl;
  * Factory methods for lazy suppliers, unmodifiable collections, and field initializers.
  * <p>
  * Creating a {@linkplain ##suppliers-and-collections lazy supplier or collection}
- * does not invoke its computing function. Results are computed on demand.
+ * or a {@linkplain ##fields field initializer} does not invoke its computing function.
+ * Instead, results are computed on demand.
+ *
+ * <h2 id="suppliers-and-collections">Suppliers and collections</h2>
+ * Each returned supplier or collection manages its own storage.
+ * <ul>
+ * <li>A {@linkplain #ofSupplier(Supplier) lazy supplier} caches one result.</li>
+ * <li>A {@linkplain #ofList(int, IntFunction) lazy list} caches one element per index.</li>
+ * <li>A {@linkplain #ofMap(Set, Function) lazy map} caches one value per key.</li>
+ * <li>A {@linkplain #ofSet(Set, Predicate) lazy set} caches one membership decision
+ *     per candidate.</li>
+ * </ul>
+ * The <a href="doc-files/coll-reference.html#lazy-collections">collection reference</a>
+ * describes how lazy collections and their views share cached results.
+ *
+ * <h2 id="fields">Field initializers</h2>
+ * A field initializer returned by {@link #ofField(Mode, Class, Class, String, Function)
+ * ofField} reads a caller-owned field through its {@link FieldInitializer#get(Object)
+ * get(receiver)} method, invoking the computing function on that receiver if necessary.
+
+ * The field initializer examples show how to
+ * {@linkplain FieldInitializer##field-composition follow one field to another},
+ * {@linkplain FieldInitializer##field-array publish a fully initialized array}, and
+ * {@linkplain FieldInitializer##field-matrix initialize matrix rows and cells on demand}.
  * <p>
- * Each supplier or collection factory has an overload that accepts a computation {@linkplain Mode mode}.
- * The convenience overload uses {@link Mode#AT_MOST_ONCE}.
- * Once a result is installed, all normally returning accesses
+ * For field access, publication, and synchronization rules, see
+ * {@linkplain ##field-details Field initialization details}.
+ *
+ * <h2 id="policies">Computation modes</h2>
+ * Each supplier or collection factory has an overload that accepts a computation
+ * {@linkplain Mode mode}. Once a result is installed, all normally returning accesses
  * requiring that result use its installed value.
+ * <p>
  * {@link #ofField(Mode, Class, Class, String, Function) ofField} takes either
  * {@link Mode#RACE_TO_PUBLISH} or {@link Mode#SERIALIZED} and returns a
  * {@link FieldInitializer} that stores a separate result in each receiver's field.
  * <p>
- * Each factory method in this class throws {@link NullPointerException} if any
- * of its reference arguments is {@code null}.
- *
- * <h2 id="policies">Computation modes</h2>
+ * The following table compares the computation modes:
  * <table class="striped">
  * <caption>Mode behavior for a single cached result</caption>
  * <thead>
@@ -95,8 +119,7 @@ import jdk.internal.util.lazy.LazyFieldInitializerImpl;
  *     A failed computation leaves the result available for retry unless another
  *     computation has installed a value.</li>
  * <li>With {@link Mode#SERIALIZED}, serialized computations for a given result
- *     run one at a time. After a failure, a waiting or later access may retry.
- *     A field may also have a {@linkplain ##fields racing initializer}.</li>
+ *     run one at a time. After a failure, a waiting or later access may retry.</li>
  * <li>With {@link Mode#AT_MOST_ONCE}, the computing function is invoked
  *     at most once per result. Competing accesses wait for that computation and
  *     observe its installed value or recorded failure.</li>
@@ -173,22 +196,7 @@ import jdk.internal.util.lazy.LazyFieldInitializerImpl;
  * initialization rules in section {@jls 12.4} of <cite>The Java Language
  * Specification</cite>; cycles can cause initialization errors or deadlock.
  *
- * <h2 id="suppliers-and-collections">Suppliers and collections</h2>
- * Each returned supplier or collection manages its own storage.
- * <ul>
- * <li>A {@linkplain #ofSupplier(Supplier) lazy supplier} caches one result.</li>
- * <li>A {@linkplain #ofList(int, IntFunction) lazy list} caches one element per index.</li>
- * <li>A {@linkplain #ofMap(Set, Function) lazy map} caches one value per key.</li>
- * <li>A {@linkplain #ofSet(Set, Predicate) lazy set} caches one membership decision
- *     per candidate.</li>
- * </ul>
- * The <a href="doc-files/coll-reference.html#lazy-collections">collection reference</a>
- * describes how lazy collections and their views share cached results.
- *
- * <h2 id="fields">Caller-owned fields</h2>
- * A field initializer returned by {@link #ofField(Mode, Class, Class, String, Function)
- * ofField} reads the field through its {@link FieldInitializer#get(Object) get(receiver)}
- * method, invoking the computing function on that receiver if necessary.
+ * <h2 id="field-details">Field initialization details</h2>
  * A field initializer retains its computing function and can serve any number of
  * receivers. Callers must safely publish shared receivers and any preexisting values,
  * and access the managed field only through field initializers. The initializer
@@ -204,10 +212,6 @@ import jdk.internal.util.lazy.LazyFieldInitializerImpl;
  * checks its type and returns it without computing. On a miss, recursive access
  * is detected if the same thread is already computing that field on that receiver
  * through a serialized initializer.
- * The field initializer examples show how to
- * {@linkplain FieldInitializer##field-composition follow one field to another},
- * {@linkplain FieldInitializer##field-array publish a fully initialized array}, and
- * {@linkplain FieldInitializer##field-matrix initialize matrix rows and cells on demand}.
  *
  * <h2 id="performance">Performance</h2>
  * A JVM implementation may fold a read of an installed value when it can
@@ -216,13 +220,17 @@ import jdk.internal.util.lazy.LazyFieldInitializerImpl;
  * a managed field. Such optimizations preserve the
  * {@linkplain ##thread-safety memory effects} of the access.
  *
+ * <h2 id="miscellaneous">Miscellaneous</h2>
+ * Each factory method in this class throws {@link NullPointerException} if any
+ * of its reference arguments is {@code null}.
+ *
  * @implSpec <p id="computing-function-retention">Each lazy supplier or collection
  *           returned by {@code ofSupplier}, {@code ofList}, {@code ofMap}, or
  *           {@code ofSet} strongly references its computing function
  *           until every result has either an installed value or a recorded failure.
  *           It then releases that reference. The function and captured objects may
  *           then be garbage collected if they are not otherwise strongly reachable.
- *           A lazy field initializer returned by {@code ofField} always reference its
+ *           A lazy field initializer returned by {@code ofField} always references its
  *           computing function.</p>
  *
  * @see Supplier
