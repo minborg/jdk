@@ -24,13 +24,14 @@
 /*
  * @test
  * @summary Instance int initializers validate, publish and observe nonzero Integer values
+ * @library /test/lib
  * @enablePreview
  * @run junit IntFieldInitializer
  */
 
 import java.lang.invoke.ReflectiveAccessOnly;
-import java.util.LazyFieldInitializer;
-import java.util.Optional;
+import java.util.Lazy;
+import java.util.Lazy.FieldInitializer;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
@@ -39,13 +40,17 @@ import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Function;
 import java.util.function.IntUnaryOperator;
 
+import jdk.test.lib.Utils;
 import org.junit.jupiter.api.Test;
 
+import static java.util.Lazy.Mode.RACE_TO_PUBLISH;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 public class IntFieldInitializer {
+    private static final long TIMEOUT = Utils.adjustTimeout(10_000);
+
     static class Holder {
         @ReflectiveAccessOnly
         private int value;
@@ -61,23 +66,19 @@ public class IntFieldInitializer {
             calls.incrementAndGet();
             return candidate.get();
         };
-        LazyFieldInitializer raw = LazyFieldInitializer.of(
+        FieldInitializer raw = Lazy.ofField(RACE_TO_PUBLISH,
                 Holder.class, int.class, "value", (Function) computingFunction);
-        assertEquals(Optional.empty(), raw.get(receiver));
         assertThrows(NullPointerException.class, () -> raw.get(null));
-        assertThrows(ClassCastException.class, () -> raw.getOrCompute(new Object()));
+        assertThrows(ClassCastException.class, () -> raw.get(new Object()));
         assertEquals(0, calls.get());
-        assertThrows(NullPointerException.class, () -> raw.getOrCompute(receiver));
+        assertThrows(NullPointerException.class, () -> raw.get(receiver));
         candidate.set(42L);
-        assertThrows(ClassCastException.class, () -> raw.getOrCompute(receiver));
+        assertThrows(ClassCastException.class, () -> raw.get(receiver));
         candidate.set(0);
-        assertThrows(IllegalArgumentException.class, () -> raw.getOrCompute(receiver));
-        assertEquals(Optional.empty(), raw.get(receiver));
+        assertThrows(IllegalArgumentException.class, () -> raw.get(receiver));
         candidate.set(Integer.MIN_VALUE);
-        assertEquals(Integer.MIN_VALUE, raw.getOrComputeSerialized(this, receiver));
-        assertEquals(Optional.of(Integer.MIN_VALUE), raw.get(receiver));
-        assertEquals(Integer.MIN_VALUE, raw.getOrCompute(receiver));
-        assertEquals(Integer.MIN_VALUE, raw.getOrComputeSerialized(null, receiver));
+        assertEquals(Integer.MIN_VALUE, raw.get(receiver));
+        assertEquals(Integer.MIN_VALUE, raw.get(receiver));
         assertEquals(4, calls.get());
     }
 
@@ -89,7 +90,7 @@ public class IntFieldInitializer {
         IntUnaryOperator compute = id -> {
             computing.countDown();
             try {
-                assertTrue(computing.await(10, TimeUnit.SECONDS));
+                assertTrue(computing.await(TIMEOUT, TimeUnit.MILLISECONDS));
             } catch (InterruptedException ex) {
                 throw new AssertionError(ex);
             }
@@ -98,21 +99,20 @@ public class IntFieldInitializer {
             writes[id] = candidate;
             return candidate;
         };
-        var first = LazyFieldInitializer.of(Holder.class, int.class, "value", holder -> compute.applyAsInt(0));
-        var second = LazyFieldInitializer.of(Holder.class, Integer.class, "value", holder -> compute.applyAsInt(1));
+        var first = Lazy.ofField(RACE_TO_PUBLISH, Holder.class, int.class, "value", holder -> compute.applyAsInt(0));
+        var second = Lazy.ofField(RACE_TO_PUBLISH, Holder.class, Integer.class, "value", holder -> compute.applyAsInt(1));
         try (var pool = Executors.newFixedThreadPool(2)) {
             var a = pool.submit(() -> computeAndCheck(first, receiver, writes));
             var b = pool.submit(() -> computeAndCheck(second, receiver, writes));
             int winner = a.get();
             assertEquals(winner, b.get());
-            assertEquals(Optional.of(winner), first.get(receiver));
-            assertEquals(Optional.of(winner), second.get(receiver));
+            assertEquals(winner, first.get(receiver));
+            assertEquals(winner, second.get(receiver));
         }
     }
 
-    private static int computeAndCheck(LazyFieldInitializer<Holder, Integer> initializer,
-                                       Holder receiver, int[] writes) {
-        int winner = initializer.getOrCompute(receiver);
+    private static int computeAndCheck(FieldInitializer<Holder, Integer> initializer, Holder receiver, int[] writes) {
+        int winner = initializer.get(receiver);
         assertTrue(winner == 1000 || winner == 1001);
         assertEquals(winner, writes[winner - 1000]);
         return winner;

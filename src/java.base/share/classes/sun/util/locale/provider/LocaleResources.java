@@ -53,7 +53,6 @@ import java.util.Calendar;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Lazy;
-import java.util.LazyFieldInitializer;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
@@ -147,11 +146,11 @@ public class LocaleResources {
 
     // Defer field lookup until a localized template needs substitution.
     private static final class SkeletonInitializers {
-        static final LazyFieldInitializer<LocaleResources, String> PREFERRED =
-                LazyFieldInitializer.of(LocaleResources.class, String.class, "jPattern",
+        static final Lazy.FieldInitializer<LocaleResources, String> PREFERRED =
+                Lazy.ofField(Lazy.Mode.RACE_TO_PUBLISH, LocaleResources.class, String.class, "jPattern",
                         resources -> resources.resolveInputSkeleton("preferred"));
-        static final LazyFieldInitializer<LocaleResources, String> ALLOWED =
-                LazyFieldInitializer.of(LocaleResources.class, String.class, "CPattern",
+        static final Lazy.FieldInitializer<LocaleResources, String> ALLOWED =
+                Lazy.ofField(Lazy.Mode.RACE_TO_PUBLISH, LocaleResources.class, String.class, "CPattern",
                         LocaleResources::initCPattern);
     }
 
@@ -756,8 +755,8 @@ public class LocaleResources {
      */
     private String substituteInputSkeletons(String requestedTemplate) {
         var cCount = requestedTemplate.chars().filter(c -> c == 'C').count();
-        var preferred = SkeletonInitializers.PREFERRED.getOrCompute(this);
-        var allowed = SkeletonInitializers.ALLOWED.getOrCompute(this);
+        var preferred = SkeletonInitializers.PREFERRED.get(this);
+        var allowed = SkeletonInitializers.ALLOWED.get(this);
         return requestedTemplate.replaceAll("j", preferred)
                 .replaceFirst("C+", allowed.replaceAll("([hkHK])", "$1".repeat((int)cCount)));
     }

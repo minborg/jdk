@@ -23,20 +23,22 @@
 
 /*
  * @test
- * @summary An instance field initializer with an Integer result cannot use a long token
+ * @summary Field initializer composition rejects incompatible stage types and ordinary functions
  * @enablePreview
- * @compile/fail/ref=MismatchedFieldToken.out -XDrawDiagnostics MismatchedFieldToken.java
+ * @compile/fail/ref=IncompatibleComposition.out -XDrawDiagnostics IncompatibleComposition.java
  */
 
-import java.lang.invoke.ReflectiveAccessOnly;
-import java.util.LazyFieldInitializer;
+import java.util.Lazy.FieldInitializer;
+import java.util.function.Function;
 
-class MismatchedFieldToken {
-    @ReflectiveAccessOnly
-    private long value;
-
-    LazyFieldInitializer<MismatchedFieldToken, Integer> initializer() {
-        return LazyFieldInitializer.of(MismatchedFieldToken.class, long.class,
-                "value", _ -> 1);
+class IncompatibleComposition {
+    static void compose(FieldInitializer<Object, String> first,
+                        FieldInitializer<Integer, Number> wrongReceiver,
+                        FieldInitializer<CharSequence, Number> next,
+                        Function<CharSequence, Number> function) {
+        first.andThen(wrongReceiver);
+        FieldInitializer<Object, Integer> narrowed = first.andThen(next);
+        first.andThen(function);
+        Function<Object, Number> asFunction = first.andThen(next);
     }
 }

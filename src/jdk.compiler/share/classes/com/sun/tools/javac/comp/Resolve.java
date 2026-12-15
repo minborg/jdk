@@ -2905,10 +2905,10 @@ public class Resolve {
         }
 
         // Create the desired method
-        // Retain static modifier is to support invocations to
-        // MethodHandle.linkTo* methods
+        // Retain the static modifier for MethodHandle.linkTo* and the
+        // declaration's preview status for checks at the use site.
         long flags = ABSTRACT | HYPOTHETICAL |
-                     spMethod.flags() & (Flags.AccessFlags | Flags.STATIC);
+                     spMethod.flags() & (Flags.AccessFlags | Flags.STATIC | PREVIEW_API | PREVIEW_REFLECTIVE);
         Symbol msym = new MethodSymbol(flags, spMethod.name, mtype, spMethod.owner) {
             @Override
             public Symbol baseSymbol() {

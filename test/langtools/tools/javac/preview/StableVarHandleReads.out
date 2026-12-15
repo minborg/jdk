@@ -1,0 +1,7 @@
+StableVarHandleReads.java:13:28: compiler.err.is.preview: getStable(int[],int)
+StableVarHandleReads.java:17:22: compiler.err.is.preview: getStableAcquire(java.lang.Object)
+StableVarHandleReads.java:21:16: compiler.err.is.preview: getStable(java.lang.Object)
+StableVarHandleReads.java:25:16: compiler.err.is.preview: getStableAcquire(java.lang.Object)
+StableVarHandleReads.java:29:58: compiler.err.is.preview: GET_STABLE
+StableVarHandleReads.java:30:58: compiler.err.is.preview: GET_STABLE_ACQUIRE
+6 errors

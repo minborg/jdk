@@ -32,13 +32,14 @@
  */
 
 import java.lang.invoke.ReflectiveAccessOnly;
-import java.util.LazyFieldInitializer;
+import java.util.Lazy;
 
 import jdk.internal.value.ValueClass;
 import jdk.internal.vm.annotation.NullRestricted;
 
 import org.junit.jupiter.api.Test;
 
+import static java.util.Lazy.Mode.RACE_TO_PUBLISH;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -52,12 +53,7 @@ public class NullRestrictedFieldValidation {
         @NullRestricted
         private Value instanceRestricted;
         @ReflectiveAccessOnly
-        @NullRestricted
-        private static Value staticRestricted = new Value();
-        @ReflectiveAccessOnly
         private Value instanceNullable;
-        @ReflectiveAccessOnly
-        private static Value staticNullable;
 
         Fields() {
             instanceRestricted = new Value();
@@ -69,37 +65,19 @@ public class NullRestrictedFieldValidation {
     void nullRestrictedInstanceFieldsAreRejected() throws ReflectiveOperationException {
         assertTrue(ValueClass.isNullRestrictedField(Fields.class.getDeclaredField("instanceRestricted")));
         assertThrows(IllegalArgumentException.class, () ->
-                LazyFieldInitializer.of(Fields.class, Value.class, "instanceRestricted",
+                Lazy.ofField(RACE_TO_PUBLISH, Fields.class, Value.class, "instanceRestricted",
                         _ -> unexpectedComputation()));
-    }
-
-    @Test
-    void nullRestrictedStaticFieldsAreRejected() throws ReflectiveOperationException {
-        assertTrue(ValueClass.isNullRestrictedField(Fields.class.getDeclaredField("staticRestricted")));
-        assertThrows(IllegalArgumentException.class, () ->
-                LazyFieldInitializer.ofStatic(Fields.class, Value.class, "staticRestricted", () -> unexpectedComputation()));
     }
 
     @Test
     void nullableInstanceField() throws ReflectiveOperationException {
         var field = Fields.class.getDeclaredField("instanceNullable");
         assertFalse(ValueClass.isNullRestrictedField(field));
-        var initializer = LazyFieldInitializer.of(Fields.class, Value.class, field.getName(),
+        var initializer = Lazy.ofField(RACE_TO_PUBLISH, Fields.class, Value.class, field.getName(),
                 _ -> new Value());
         var receiver = new Fields();
-        assertTrue(initializer.get(receiver).isEmpty());
-        assertEquals(new Value(), initializer.getOrCompute(receiver));
-        assertEquals(new Value(), initializer.get(receiver).orElseThrow());
-    }
-
-    @Test
-    void nullableStaticField() throws ReflectiveOperationException {
-        var field = Fields.class.getDeclaredField("staticNullable");
-        assertFalse(ValueClass.isNullRestrictedField(field));
-        var initializer = LazyFieldInitializer.ofStatic(Fields.class, Value.class, field.getName(), () -> new Value());
-        assertTrue(initializer.get(null).isEmpty());
-        assertEquals(new Value(), initializer.getOrCompute(null));
-        assertEquals(new Value(), initializer.get(null).orElseThrow());
+        assertEquals(new Value(), initializer.get(receiver));
+        assertEquals(new Value(), initializer.get(receiver));
     }
 
     private static Value unexpectedComputation() {

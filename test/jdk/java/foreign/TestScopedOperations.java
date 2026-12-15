@@ -23,6 +23,7 @@
 
 /*
  * @test
+ * @enablePreview
  * @run junit/othervm --enable-native-access=ALL-UNNAMED TestScopedOperations
  */
 

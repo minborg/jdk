@@ -1,4 +1,0 @@
-NarrowedCompositionResult.java:36:66: compiler.err.prob.found.req: (compiler.misc.incompatible.bounds: V, (compiler.misc.eq.bounds: java.lang.Integer), (compiler.misc.lower.bounds: java.lang.Number))
-- compiler.note.preview.filename: NarrowedCompositionResult.java, DEFAULT
-- compiler.note.preview.recompile
-1 error

@@ -23,6 +23,7 @@
 
 /*
  * @test
+ * @enablePreview
  * @bug 8154556
  * @comment Set CompileThresholdScaling to 0.1 so that the warmup loop set to 2000 iterations
  *          hits compilation thresholds

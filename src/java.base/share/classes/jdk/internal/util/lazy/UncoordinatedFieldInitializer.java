@@ -52,14 +52,7 @@ public interface UncoordinatedFieldInitializer<T, R> {
     static <T, R> UncoordinatedFieldInitializer<T, R> of(
             Class<? super T> receiverType, Class<? super R> fieldType, String name,
             Function<? super T, ? extends R> computingFunction) {
-        var access = LazyFieldInitializerImpl.<T, R>of(
+        return LazyFieldInitializerImpl.uncoordinated(
                 Reflection.getCallerClass(), receiverType, fieldType, name, computingFunction);
-        if (access instanceof UncoordinatedFieldInitializer<?, ?> view) {
-            // The reference initializer implements both interfaces with the same arguments.
-            @SuppressWarnings("unchecked")
-            var typed = (UncoordinatedFieldInitializer<T, R>) view;
-            return typed;
-        }
-        throw new IllegalArgumentException("Expected a reference instance field");
     }
 }

@@ -60,7 +60,8 @@ final class LazyFieldInitializerUtil {
         if (declaredType.isPrimitive()) {
             return token == declaredType || token == Wrapper.asWrapperType(declaredType);
         }
-        return token.isAssignableFrom(declaredType);
+        return !token.isPrimitive() && (token.isAssignableFrom(declaredType)
+                || declaredType.isAssignableFrom(token));
     }
 
     static void checkFieldNotFinal(Field field) {
@@ -92,11 +93,7 @@ final class LazyFieldInitializerUtil {
         }
     }
 
-    static Field findField(Class<?> caller,
-                                  Class<?> owner,
-                                  Class<?> fieldType,
-                                  String name,
-                                  boolean isStatic) {
+    static Field findField(Class<?> caller, Class<?> owner, Class<?> resultType, String name) {
         checkClassAccess(caller, owner);
         NoSuchFieldException missing = null;
         for (Class<?> type = owner; type != null; type = type.getSuperclass()) {
@@ -113,13 +110,12 @@ final class LazyFieldInitializerUtil {
                     throw new IllegalArgumentException("Access not allowed to field " + name + " from " + caller.getName());
                 }
                 final Class<?> actualFieldType = field.getType();
-                if (!isCompatibleType(actualFieldType, fieldType)) {
+                if (!isCompatibleType(actualFieldType, resultType)) {
                     throw new IllegalArgumentException("Field type " + actualFieldType.getTypeName()
-                            + " of " + name + " is incompatible with type token " + fieldType.getTypeName());
+                            + " of " + name + " is incompatible with result type " + resultType.getTypeName());
                 }
-                if (Modifier.isStatic(modifiers) != isStatic) {
-                    throw new IllegalArgumentException("Field " + name
-                            + (isStatic ? " is not static" : " is static"));
+                if (Modifier.isStatic(modifiers)) {
+                    throw new IllegalArgumentException("Field " + name + " is static");
                 }
                 return field;
             } catch (NoSuchFieldException e) {

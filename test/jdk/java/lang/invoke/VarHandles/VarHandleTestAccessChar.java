@@ -25,6 +25,7 @@
 
 /*
  * @test
+ * @enablePreview
  * @run junit/othervm -Diters=10   -Xint                                                   VarHandleTestAccessChar
  *
  * @comment Set CompileThresholdScaling to 0.1 so that the warmup loop set to 2000 iterations

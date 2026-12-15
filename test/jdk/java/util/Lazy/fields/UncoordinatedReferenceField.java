@@ -88,7 +88,7 @@ class UncoordinatedReferenceField {
     @Test
     void orderedHandoffReusesInstallation() throws Exception {
         var receiver = new UncoordinatedReferenceField();
-        assertThrows(IllegalArgumentException.class, () -> receiver.read(() -> null));
+        assertThrows(NullPointerException.class, () -> receiver.read(() -> null));
         try (var pool = Executors.newSingleThreadExecutor()) {
             var installed = pool.submit(() -> receiver.read(() -> new String("worker"))).get();
             assertSame(installed, CACHED.getOrComputeUncoordinated(receiver));

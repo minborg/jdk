@@ -26,7 +26,7 @@
 package jdk.incubator.json.impl;
 
 import java.lang.invoke.ReflectiveAccessOnly;
-import java.util.LazyFieldInitializer;
+import java.util.Lazy;
 
 import jdk.incubator.json.JsonString;
 
@@ -49,11 +49,11 @@ import jdk.incubator.json.JsonString;
  */
 public final class JsonStringImpl implements JsonString, JsonValueSupport {
 
-    private static final LazyFieldInitializer<JsonStringImpl, String> JSON_STRING =
-            LazyFieldInitializer.of(JsonStringImpl.class, String.class, "jsonStr",
+    private static final Lazy.FieldInitializer<JsonStringImpl, String> JSON_STRING =
+            Lazy.ofField(Lazy.Mode.RACE_TO_PUBLISH, JsonStringImpl.class, String.class, "jsonStr",
                     JsonStringImpl::initJsonStr);
-    private static final LazyFieldInitializer<JsonStringImpl, String> VALUE =
-            LazyFieldInitializer.of(JsonStringImpl.class, String.class, "value",
+    private static final Lazy.FieldInitializer<JsonStringImpl, String> VALUE =
+            Lazy.ofField(Lazy.Mode.RACE_TO_PUBLISH, JsonStringImpl.class, String.class, "value",
                     JsonStringImpl::unescape);
 
     private final char[] doc;
@@ -83,7 +83,7 @@ public final class JsonStringImpl implements JsonString, JsonValueSupport {
 
     @Override
     public String asString() {
-        return VALUE.getOrCompute(this);
+        return VALUE.get(this);
     }
 
     @Override
@@ -98,7 +98,7 @@ public final class JsonStringImpl implements JsonString, JsonValueSupport {
 
     @Override
     public String toString() {
-        return JSON_STRING.getOrCompute(this);
+        return JSON_STRING.get(this);
     }
 
     private String initJsonStr() {

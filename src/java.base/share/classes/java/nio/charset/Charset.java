@@ -38,7 +38,6 @@ import java.util.Arrays;
 import java.util.Collections;
 import java.util.Iterator;
 import java.util.Lazy;
-import java.util.LazyFieldInitializer;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -663,8 +662,8 @@ public abstract class Charset
 
     // Charset instances are created during bootstrap, before initializer lookup is needed.
     private static final class AliasSetHolder {
-        static final LazyFieldInitializer<Charset, Set<String>> INITIALIZER =
-                LazyFieldInitializer.of(Charset.class, Set.class, "aliasSet",
+        static final Lazy.FieldInitializer<Charset, Set<String>> INITIALIZER =
+                Lazy.ofField(Lazy.Mode.RACE_TO_PUBLISH, Charset.class, Set.class, "aliasSet",
                         charset -> Set.of(charset.aliases));
     }
 
@@ -718,7 +717,7 @@ public abstract class Charset
      * @return  An immutable set of this charset's aliases
      */
     public final Set<String> aliases() {
-        return AliasSetHolder.INITIALIZER.getOrCompute(this);
+        return AliasSetHolder.INITIALIZER.get(this);
     }
 
     /**

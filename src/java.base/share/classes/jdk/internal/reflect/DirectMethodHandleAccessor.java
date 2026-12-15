@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2021, 2024, Oracle and/or its affiliates. All rights reserved.
+ * Copyright (c) 2021, 2026, Oracle and/or its affiliates. All rights reserved.
  * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
  *
  * This code is free software; you can redistribute it and/or modify it
@@ -232,11 +232,12 @@ class DirectMethodHandleAccessor extends MethodAccessorImpl {
             assert callerSensitive;
 
             if (csmAdapter != null) {
-                Object[] newArgs = new Object[csmAdapter.getParameterCount()];
-                newArgs[0] = caller;
-                if (args != null) {
-                    System.arraycopy(args, 0, newArgs, 1, args.length);
+                int argc = args == null ? 0 : args.length;
+                Object[] newArgs = new Object[argc + 1];
+                if (argc > 0) {
+                    System.arraycopy(args, 0, newArgs, 0, argc);
                 }
+                newArgs[argc] = caller;
                 return invoke0(csmAdapter, obj, newArgs);
             } else {
                 assert VM.isJavaLangInvokeInited();

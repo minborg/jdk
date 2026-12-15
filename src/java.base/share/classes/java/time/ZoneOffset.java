@@ -84,7 +84,7 @@ import java.time.temporal.TemporalQuery;
 import java.time.temporal.UnsupportedTemporalTypeException;
 import java.time.temporal.ValueRange;
 import java.time.zone.ZoneRules;
-import java.util.LazyFieldInitializer;
+import java.util.Lazy;
 import java.util.Objects;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentMap;
@@ -185,8 +185,8 @@ public final class ZoneOffset
 
     // Defer initializer lookup until rules are first requested.
     private static final class RulesCache {
-        static final LazyFieldInitializer<ZoneOffset, ZoneRules> INITIALIZER =
-                LazyFieldInitializer.of(ZoneOffset.class, ZoneRules.class, "rules",
+        static final Lazy.FieldInitializer<ZoneOffset, ZoneRules> INITIALIZER =
+                Lazy.ofField(Lazy.Mode.RACE_TO_PUBLISH, ZoneOffset.class, ZoneRules.class, "rules",
                         ZoneRules::of);
     }
 
@@ -531,7 +531,7 @@ public final class ZoneOffset
     @Override
     @ForceInline
     public ZoneRules getRules() {
-        return RulesCache.INITIALIZER.getOrCompute(this);
+        return RulesCache.INITIALIZER.get(this);
     }
 
     @Override

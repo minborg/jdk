@@ -31,76 +31,58 @@
 
 import java.lang.classfile.Attribute;
 import java.lang.invoke.ReflectiveAccessOnly;
-import java.util.LazyFieldInitializer;
+import java.util.Lazy;
+import java.util.Lazy.FieldInitializer;
 import java.util.List;
-import java.util.concurrent.atomic.AtomicReference;
 
 import org.junit.jupiter.api.Test;
 
+import static java.util.Lazy.Mode.RACE_TO_PUBLISH;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
-import static org.junit.jupiter.api.Assertions.assertTrue;
 
 public class ScalarFieldTypeValidation {
     private static class Fields {
         @ReflectiveAccessOnly
         private long value;
         @ReflectiveAccessOnly
-        private static long staticValue;
-        @ReflectiveAccessOnly
         private List<Attribute<?>> attributes;
-        @ReflectiveAccessOnly
-        private static List<Attribute<?>> staticAttributes;
-        @ReflectiveAccessOnly
-        private static String text;
     }
 
     @Test
     void exactPrimitiveAndWrapperTokens() {
         for (Class<?> token : List.of(long.class, Long.class)) {
-            checkPrimitiveFields(token, UnsupportedOperationException.class);
+            checkPrimitiveField(token, UnsupportedOperationException.class);
         }
     }
 
     @Test
     void incompatiblePrimitiveTokens() {
         for (Class<?> token : List.of(Number.class, Object.class, int.class, Integer.class)) {
-            checkPrimitiveFields(token, IllegalArgumentException.class);
+            checkPrimitiveField(token, IllegalArgumentException.class);
         }
     }
 
-    private static void checkPrimitiveFields(Class<?> token, Class<? extends Exception> expected) {
-        assertThrows(expected, () -> LazyFieldInitializer.of(
+    private static void checkPrimitiveField(Class<?> token, Class<? extends Exception> expected) {
+        assertThrows(expected, () -> Lazy.ofField(RACE_TO_PUBLISH,
                 Fields.class, token, "value", _ -> unexpectedComputation()),
-                token.getTypeName());
-        assertThrows(expected, () -> LazyFieldInitializer.ofStatic(
-                Fields.class, token, "staticValue", () -> unexpectedComputation()),
                 token.getTypeName());
     }
 
     @Test
     void erasedTokenForParameterizedResult() {
-        LazyFieldInitializer<Fields, List<Attribute<?>>> instance = LazyFieldInitializer.of(
+        FieldInitializer<Fields, List<Attribute<?>>> instance = Lazy.ofField(RACE_TO_PUBLISH,
                 Fields.class, List.class, "attributes", _ -> List.of());
-        assertEquals(List.of(), instance.getOrCompute(new Fields()));
-        LazyFieldInitializer<Void, List<Attribute<?>>> initializer = LazyFieldInitializer.ofStatic(
-                Fields.class, List.class, "staticAttributes", () -> List.of());
-        assertEquals(List.of(), initializer.getOrCompute(null));
-        assertEquals(List.of(), initializer.get(null).orElseThrow());
+        assertEquals(List.of(), instance.get(new Fields()));
     }
 
     @Test
-    void staticReferenceCandidatesUseDeclaredFieldType() {
-        var candidate = new AtomicReference<Object>(42);
-        var initializer = LazyFieldInitializer.ofStatic(
-                Fields.class, Object.class, "text", candidate::get);
-        assertThrows(ClassCastException.class, () -> initializer.getOrCompute(null));
-        candidate.set(null);
-        assertThrows(IllegalArgumentException.class, () -> initializer.getOrCompute(null));
-        assertTrue(initializer.get(null).isEmpty());
-        candidate.set("valid");
-        assertEquals("valid", initializer.getOrCompute(null));
-        assertEquals("valid", initializer.get(null).orElseThrow());
+    void referenceFieldRejectsPrimitiveOrUnrelatedResultToken() {
+        for (Class<?> token : List.of(int.class, String.class)) {
+            assertThrows(IllegalArgumentException.class, () -> Lazy.ofField(RACE_TO_PUBLISH,
+                    Fields.class, token, "attributes", _ -> unexpectedComputation()),
+                    token.getTypeName());
+        }
     }
 
     private static <R> R unexpectedComputation() {

@@ -35,6 +35,7 @@ import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
 
+import jdk.internal.javac.PreviewFeature;
 import jdk.internal.vm.annotation.DontInline;
 import jdk.internal.vm.annotation.ForceInline;
 import jdk.internal.vm.annotation.IntrinsicCandidate;
@@ -634,6 +635,7 @@ public abstract sealed class VarHandle implements Constable
      * @see AccessMode#GET_STABLE
      * @since 29
      */
+    @PreviewFeature(feature = PreviewFeature.Feature.LAZY_CONSTANTS)
     public final native
     @MethodHandle.PolymorphicSignature
     @IntrinsicCandidate
@@ -838,6 +840,7 @@ public abstract sealed class VarHandle implements Constable
      * @see AccessMode#GET_STABLE_ACQUIRE
      * @since 29
      */
+    @PreviewFeature(feature = PreviewFeature.Feature.LAZY_CONSTANTS)
     public final native
     @MethodHandle.PolymorphicSignature
     @IntrinsicCandidate
@@ -2011,11 +2014,13 @@ public abstract sealed class VarHandle implements Constable
          * The access mode specified by {@link VarHandle#getStable}.
          * @since 29
          */
+        @PreviewFeature(feature = PreviewFeature.Feature.LAZY_CONSTANTS)
         GET_STABLE("getStable", AccessType.GET),
         /**
          * The access mode specified by {@link VarHandle#getStableAcquire}.
          * @since 29
          */
+        @PreviewFeature(feature = PreviewFeature.Feature.LAZY_CONSTANTS)
         GET_STABLE_ACQUIRE("getStableAcquire", AccessType.GET),
         ;
 

@@ -12,8 +12,8 @@
  * version 2 for more details (a copy is included in the LICENSE file that
  * accompanied this code).
  *
- * You should have received a copy of the GNU General Public License
- * version 2 along with this work; if not, write to the Free Software Foundation,
+ * You should have received a copy of the GNU General Public License version
+ * 2 along with this work; if not, write to the Free Software Foundation,
  * Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301 USA.
  *
  * Please contact Oracle, 500 Oracle Parkway, Redwood Shores, CA 94065 USA
@@ -23,16 +23,23 @@
 
 /*
  * @test
- * @summary Composed initializers reject an Integer receiver for a first stage that returns Number
+ * @summary An instance field initializer with an Integer result cannot use a long token
  * @enablePreview
- * @compile/fail/ref=IncompatibleCompositionReceiver.out -XDrawDiagnostics IncompatibleCompositionReceiver.java
+ * @compile/fail/ref=MismatchedFieldToken.out -XDrawDiagnostics MismatchedFieldToken.java
  */
 
-import java.util.LazyFieldInitializer;
+import java.lang.invoke.ReflectiveAccessOnly;
+import java.util.Lazy;
+import java.util.Lazy.FieldInitializer;
 
-class IncompatibleCompositionReceiver {
-    static void rejectNarrowReceiver(LazyFieldInitializer<Object, Number> first,
-                                     LazyFieldInitializer<Integer, String> next) {
-        first.andThen(next);
+import static java.util.Lazy.Mode.RACE_TO_PUBLISH;
+
+class MismatchedFieldToken {
+    @ReflectiveAccessOnly
+    private long value;
+
+    FieldInitializer<MismatchedFieldToken, Integer> initializer() {
+        return Lazy.ofField(RACE_TO_PUBLISH, MismatchedFieldToken.class, long.class,
+                "value", _ -> 1);
     }
 }

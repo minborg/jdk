@@ -1,4 +1,0 @@
-IncompatibleCompositionReceiver.java:36:14: compiler.err.cant.apply.symbol: kindname.method, andThen, java.util.LazyFieldInitializer<? super java.lang.Number,? extends V>, java.util.LazyFieldInitializer<java.lang.Integer,java.lang.String>, kindname.interface, java.util.LazyFieldInitializer<T,R>, (compiler.misc.infer.no.conforming.assignment.exists: V, (compiler.misc.inconvertible.types: java.util.LazyFieldInitializer<java.lang.Integer,java.lang.String>, java.util.LazyFieldInitializer<? super java.lang.Number,? extends V>))
-- compiler.note.preview.filename: IncompatibleCompositionReceiver.java, DEFAULT
-- compiler.note.preview.recompile
-1 error

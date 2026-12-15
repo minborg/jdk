@@ -30,34 +30,30 @@
 
 import java.lang.invoke.ReflectiveAccessOnly;
 import java.lang.invoke.ReflectiveAccessOnly.Scope;
-import java.util.LazyFieldInitializer;
+import java.util.Lazy;
 
 import org.junit.jupiter.api.Test;
 
+import static java.util.Lazy.Mode.RACE_TO_PUBLISH;
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
-import static org.junit.jupiter.api.Assertions.assertTrue;
 
 public class FieldAnnotationValidation {
     private static class Fields {
         @ReflectiveAccessOnly
         private String instanceMarked;
+        @ReflectiveAccessOnly(Scope.DECLARATION_AND_ELEMENTS)
+        private String[] array;
         @ReflectiveAccessOnly(Scope.DECLARATION)
         private static String staticMarked;
         private String instanceUnmarked;
-        private static String staticUnmarked;
         @ReflectiveAccessOnly(Scope.ELEMENTS)
         private String[] instanceElementsOnly;
-        @ReflectiveAccessOnly(Scope.ELEMENTS)
-        private static String[] staticElementsOnly;
     }
 
     private static class Parent {
         @ReflectiveAccessOnly
         private String inheritedMarked;
-        @ReflectiveAccessOnly
-        private static String inheritedStaticMarked;
         @ReflectiveAccessOnly
         private String hiddenUnmarked;
         private String hiddenMarked;
@@ -72,50 +68,41 @@ public class FieldAnnotationValidation {
     @Test
     void annotatedFieldsPassValidation() {
         acceptsInstance(Fields.class, String.class, "instanceMarked");
-        acceptsStatic(Fields.class, "staticMarked");
+        var f = Lazy.ofField(RACE_TO_PUBLISH, Fields.class, String[].class, "array",
+                _ -> new String[] { "value" });
+        assertEquals("value", f.get(new Fields())[0]);
     }
 
     @Test
     void unannotatedFieldsAreRejected() {
         rejectsInstance(Fields.class, String.class, "instanceUnmarked");
-        rejectsStatic(Fields.class, String.class, "staticUnmarked");
     }
 
     @Test
     void elementsScopeDoesNotReserveTheField() {
         rejectsInstance(Fields.class, String[].class, "instanceElementsOnly");
-        rejectsStatic(Fields.class, String[].class, "staticElementsOnly");
+    }
+
+    @Test
+    void staticFieldRejected() {
+        rejectsInstance(Fields.class, String.class, "staticMarked");
     }
 
     @Test
     void annotationIsCheckedOnTheResolvedField() {
         acceptsInstance(Child.class, String.class, "inheritedMarked");
-        acceptsStatic(Child.class, "inheritedStaticMarked");
         rejectsInstance(Child.class, String.class, "hiddenUnmarked");
         acceptsInstance(Child.class, String.class, "hiddenMarked");
     }
 
     private static <T> void acceptsInstance(Class<T> owner, Class<?> type, String name) {
-        LazyFieldInitializer.of(owner, type, name, _ -> unexpectedComputation());
-    }
-
-    private static void acceptsStatic(Class<?> owner, String name) {
-        var initializer = LazyFieldInitializer.ofStatic(owner, String.class, name, () -> "Some value");
-        assertTrue(initializer.get(null).isEmpty());
-        String installed = initializer.getOrCompute(null);
-        assertEquals("Some value", installed);
-        assertSame(installed, initializer.get(null).orElseThrow());
+        Lazy.ofField(RACE_TO_PUBLISH, owner, type, name, _ -> unexpectedComputation());
     }
 
     private static <T> void rejectsInstance(Class<T> owner, Class<?> type, String name) {
         assertThrows(IllegalArgumentException.class, () ->
-                LazyFieldInitializer.of(owner, type, name,
+                Lazy.ofField(RACE_TO_PUBLISH, owner, type, name,
                         _ -> unexpectedComputation()));
-    }
-
-    private static <V> void rejectsStatic(Class<?> owner, Class<V> type, String name) {
-        assertThrows(IllegalArgumentException.class, () ->
-                LazyFieldInitializer.ofStatic(owner, type, name, () -> unexpectedComputation()));
     }
 
     private static <V> V unexpectedComputation() {

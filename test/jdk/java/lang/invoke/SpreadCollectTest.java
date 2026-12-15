@@ -60,6 +60,13 @@ public class SpreadCollectTest {
     }
 
     @Test
+    public void testLeadingObjectArraySpreadPreservesTrailingParameter() throws Throwable {
+        MethodHandle spreader = SpreadCollect.MH_forSpreading.asSpreader(0, Object[].class, 4);
+        assertEquals(methodType(String.class, Object[].class, String.class), spreader.type());
+        assertEquals("A456B", (String) spreader.invokeExact(new Object[]{"A", 4, 5, 6}, "B"));
+    }
+
+    @Test
     public void testAsSpreaderExample() throws Throwable {
         // test the JavaDoc asSpreader-with-pos example
         MethodHandle compare = LOOKUP.findStatic(Objects.class, "compare", methodType(int.class, Object.class, Object.class, Comparator.class));
