@@ -520,9 +520,7 @@ public final class Lazy {
         Objects.requireNonNull(computingFunction);
         // Test the original set to retain the enum-key specialization.
         if (keys instanceof EnumSet<?> && !keyCopies.isEmpty()) {
-            @SuppressWarnings("unchecked")
-            var enumMap = (Map<K, V>) LazyCollections.ofLazyMapWithEnumKeys(mode, keyCopies, computingFunction);
-            return enumMap;
+            return LazyCollections.ofLazyMapWithEnumKeys(mode, keyCopies, computingFunction);
         } else {
             // A computed map is not Serializable, even when empty.
             return LazyCollections.ofLazyMap(mode, keyCopies, computingFunction);

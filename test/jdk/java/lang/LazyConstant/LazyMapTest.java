@@ -742,7 +742,7 @@ final class LazyMapTest {
             set.add(new Candidate(i));
         }
 
-        Map<Candidate, Candidate> map = Map.ofLazy(
+        Map<Candidate, Candidate> map = Lazy.ofMap(
                 set,
                 c -> c
         );
@@ -753,8 +753,8 @@ final class LazyMapTest {
 
     @Test
     void getAndForEachUseSameKeyInstance() {
-        var inner = Map.ofLazy(Set.of(KEY), Function.identity()).entrySet();
-        var outer = Map.ofLazy(inner, Function.identity());
+        var inner = Lazy.ofMap(Set.of(KEY), Function.identity()).entrySet();
+        var outer = Lazy.ofMap(inner, Function.identity());
 
         outer.get(Map.entry(KEY, KEY));
         outer.forEach(Assertions::assertSame);

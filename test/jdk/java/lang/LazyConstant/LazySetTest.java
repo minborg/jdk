@@ -469,7 +469,7 @@ final class LazySetTest {
             set.add(new Candidate(i));
         }
 
-        Set<Candidate> lazySet = Set.ofLazy(
+        Set<Candidate> lazySet = Lazy.ofSet(
                 set,
                 // The predicate should be called with the candidate from the set, not the lookup argument
                 c -> c == candidate
