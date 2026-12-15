@@ -186,7 +186,7 @@ public final class ZoneOffset
     // Defer initializer lookup until rules are first requested.
     private static final class RulesCache {
         static final Lazy.FieldInitializer<ZoneOffset, ZoneRules> INITIALIZER =
-                Lazy.ofField(Lazy.Mode.RACE_TO_PUBLISH, ZoneOffset.class, ZoneRules.class, "rules",
+                Lazy.ofField(Lazy.Mode.PUBLICATION, ZoneOffset.class, ZoneRules.class, "rules",
                         ZoneRules::of);
     }
 

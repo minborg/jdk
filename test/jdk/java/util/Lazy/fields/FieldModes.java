@@ -39,16 +39,19 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
 
-import static java.util.Lazy.Mode.AT_MOST_ONCE;
-import static java.util.Lazy.Mode.RACE_TO_PUBLISH;
-import static java.util.Lazy.Mode.SERIALIZED;
+import static java.util.Lazy.Mode.EXECUTION;
+import static java.util.Lazy.Mode.INITIALIZATION;
+import static java.util.Lazy.Mode.PUBLICATION;
 import static org.junit.jupiter.api.Assertions.*;
 
 public class FieldModes {
+    private value record Tag(int number) {}
+
     private static class Parent {
         @ReflectiveAccessOnly private Object value;
         @ReflectiveAccessOnly private Object hidden;
         @ReflectiveAccessOnly private String text;
+        @ReflectiveAccessOnly private Tag tag;
         @ReflectiveAccessOnly private int count;
         @ReflectiveAccessOnly private long unsupported;
         @ReflectiveAccessOnly private String[] array;
@@ -59,32 +62,62 @@ public class FieldModes {
     }
 
     @Test
-    void rejectsAtMostOnceAtFactoryCreation() {
+    void rejectsInitializationAtFactoryCreation() {
         assertThrows(IllegalArgumentException.class,
-                () -> Lazy.ofField(AT_MOST_ONCE, Parent.class, Object.class, "value", _ -> "x"));
+                () -> Lazy.ofField(INITIALIZATION, Parent.class, Object.class, "value", _ -> "x"));
         assertThrows(IllegalArgumentException.class,
-                () -> Lazy.ofField(AT_MOST_ONCE, Parent.class, String.class, "value", _ -> "x"));
+                () -> Lazy.ofField(INITIALIZATION, Parent.class, String.class, "value", _ -> "x"));
         assertThrows(IllegalArgumentException.class,
-                () -> Lazy.ofField(AT_MOST_ONCE, Parent.class, String.class, "text", _ -> "x"));
+                () -> Lazy.ofField(INITIALIZATION, Parent.class, String.class, "text", _ -> "x"));
         assertThrows(IllegalArgumentException.class,
-                () -> Lazy.ofField(AT_MOST_ONCE, Parent.class, int.class, "count", _ -> 1));
+                () -> Lazy.ofField(INITIALIZATION, Parent.class, int.class, "count", _ -> 1));
         assertThrows(IllegalArgumentException.class,
-                () -> Lazy.ofField(AT_MOST_ONCE, Parent.class, long.class, "unsupported", _ -> 1L));
+                () -> Lazy.ofField(INITIALIZATION, Parent.class, long.class, "unsupported", _ -> 1L));
         assertThrows(IllegalArgumentException.class,
-                () -> Lazy.ofField(AT_MOST_ONCE, Parent.class, String[].class, "array", _ -> new String[1]));
+                () -> Lazy.ofField(INITIALIZATION, Parent.class, String[].class, "array", _ -> new String[1]));
+    }
+
+    @ParameterizedTest
+    @EnumSource(value = Mode.class, names = {"NONE", "PUBLICATION", "EXECUTION"})
+    void nestedComputationInstallsTheResult(Mode mode) {
+        checkReentry(mode, String.class, "text", "inner", "outer");
+        checkReentry(mode, int.class, "count", 1, 2);
+        checkReentry(mode, Tag.class, "tag", new Tag(1), new Tag(2));
+    }
+
+    private static <R> void checkReentry(Mode mode, Class<R> type, String field, R installed, R discarded) {
+        class Computation {
+            int calls;
+            final FieldInitializer<Parent, R> initializer =
+                    Lazy.ofField(mode, Parent.class, type, field, this::compute);
+
+            R compute(Parent receiver) {
+                assertEquals(mode == EXECUTION, Thread.holdsLock(receiver));
+                if (++calls == 1) {
+                    assertEquals(installed, initializer.get(receiver));
+                    return discarded;
+                }
+                return installed;
+            }
+        }
+        var receiver = new Parent();
+        var computation = new Computation();
+        assertEquals(installed, computation.initializer.get(receiver));
+        assertEquals(installed, computation.initializer.get(receiver));
+        assertEquals(2, computation.calls);
     }
 
     @Test
     void hidingCreatesAnIndependentField() {
-        var parent = Lazy.ofField(RACE_TO_PUBLISH, Parent.class, String.class, "hidden", _ -> "parent");
-        var child = Lazy.ofField(SERIALIZED, Child.class, String.class, "hidden", _ -> "child");
+        var parent = Lazy.ofField(PUBLICATION, Parent.class, String.class, "hidden", _ -> "parent");
+        var child = Lazy.ofField(EXECUTION, Child.class, String.class, "hidden", _ -> "child");
         var receiver = new Child();
         assertEquals("child", child.get(receiver));
         assertEquals("parent", parent.get(receiver));
     }
 
     @ParameterizedTest
-    @EnumSource(value = Mode.class, names = {"SERIALIZED", "RACE_TO_PUBLISH"})
+    @EnumSource(value = Mode.class, names = {"NONE", "PUBLICATION", "EXECUTION"})
     void committedSuccessIsCheckedAgainstEachView(Mode mode) {
         var writer = Lazy.ofField(mode, Parent.class, Integer.class, "value", _ -> 42);
         var wide = Lazy.ofField(mode, Parent.class, Number.class, "value", _ -> fail("Already installed"));
@@ -99,9 +132,9 @@ public class FieldModes {
     }
 
     @ParameterizedTest
-    @EnumSource(value = Mode.class, names = {"SERIALIZED", "RACE_TO_PUBLISH"})
+    @EnumSource(value = Mode.class, names = {"NONE", "PUBLICATION", "EXECUTION"})
     void losingInitializerChecksTheInstalledValueAgainstItsToken(Mode mode) {
-        var winner = Lazy.ofField(RACE_TO_PUBLISH, Parent.class, String.class, "value", _ -> "winner");
+        var winner = Lazy.ofField(PUBLICATION, Parent.class, String.class, "value", _ -> "winner");
         var calls = new AtomicInteger();
         FieldInitializer<Parent, ?> loser = Lazy.ofField(mode, Parent.class, Integer.class, "value", receiver -> {
             calls.incrementAndGet();
@@ -116,7 +149,7 @@ public class FieldModes {
     }
 
     @ParameterizedTest
-    @EnumSource(value = Mode.class, names = {"SERIALIZED", "RACE_TO_PUBLISH"})
+    @EnumSource(value = Mode.class, names = {"NONE", "PUBLICATION", "EXECUTION"})
     @SuppressWarnings({"rawtypes", "unchecked"}) // An erased computing function returns an illegal candidate.
     void checkLogicalResultBeforeInstallation(Mode mode) {
         var calls = new AtomicInteger();
@@ -134,7 +167,7 @@ public class FieldModes {
     }
 
     @ParameterizedTest
-    @EnumSource(value = Mode.class, names = {"SERIALIZED", "RACE_TO_PUBLISH"})
+    @EnumSource(value = Mode.class, names = {"NONE", "PUBLICATION", "EXECUTION"})
     void nullCandidateCanBeRetried(Mode mode) {
         var calls = new AtomicInteger();
         var initializer = Lazy.ofField(mode, Parent.class, Integer.class, "value",

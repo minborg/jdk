@@ -39,7 +39,7 @@ import jdk.internal.vm.annotation.NullRestricted;
 
 import org.junit.jupiter.api.Test;
 
-import static java.util.Lazy.Mode.RACE_TO_PUBLISH;
+import static java.util.Lazy.Mode.PUBLICATION;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -65,7 +65,7 @@ public class NullRestrictedFieldValidation {
     void nullRestrictedInstanceFieldsAreRejected() throws ReflectiveOperationException {
         assertTrue(ValueClass.isNullRestrictedField(Fields.class.getDeclaredField("instanceRestricted")));
         assertThrows(IllegalArgumentException.class, () ->
-                Lazy.ofField(RACE_TO_PUBLISH, Fields.class, Value.class, "instanceRestricted",
+                Lazy.ofField(PUBLICATION, Fields.class, Value.class, "instanceRestricted",
                         _ -> unexpectedComputation()));
     }
 
@@ -73,7 +73,7 @@ public class NullRestrictedFieldValidation {
     void nullableInstanceField() throws ReflectiveOperationException {
         var field = Fields.class.getDeclaredField("instanceNullable");
         assertFalse(ValueClass.isNullRestrictedField(field));
-        var initializer = Lazy.ofField(RACE_TO_PUBLISH, Fields.class, Value.class, field.getName(),
+        var initializer = Lazy.ofField(PUBLICATION, Fields.class, Value.class, field.getName(),
                 _ -> new Value());
         var receiver = new Fields();
         assertEquals(new Value(), initializer.get(receiver));

@@ -28,7 +28,6 @@ package jdk.internal.util.lazy;
 import java.lang.reflect.Field;
 import java.lang.reflect.Modifier;
 import java.util.HashMap;
-import java.util.IdentityHashMap;
 import java.util.Lazy.FieldInitializer;
 import java.util.Lazy.Mode;
 import java.util.Map;
@@ -39,6 +38,7 @@ import jdk.internal.misc.Unsafe;
 import jdk.internal.vm.annotation.ForceInline;
 import jdk.internal.vm.annotation.TrustFinalFields;
 import sun.invoke.util.VerifyAccess;
+import sun.invoke.util.Wrapper;
 
 import static jdk.internal.util.lazy.LazyFieldInitializerUtil.checkCaller;
 import static jdk.internal.util.lazy.LazyFieldInitializerUtil.checkFieldNotFinal;
@@ -63,98 +63,76 @@ public final class LazyFieldInitializerImpl {
         Objects.requireNonNull(resultType);
         checkName(name);
         Objects.requireNonNull(computingFunction);
-        if (mode == Mode.AT_MOST_ONCE) {
-            throw new IllegalArgumentException("AT_MOST_ONCE is unsupported for field initializers");
+        if (mode == Mode.INITIALIZATION) {
+            throw new IllegalArgumentException("INITIALIZATION is unsupported for field initializers");
         }
         Field field = findField(caller, receiverType, resultType, name);
         checkFieldNotFinal(field);
         checkFieldReflectiveAccessOnly(field);
         checkFieldNotNullRestricted(field);
         Class<?> storageType = field.getType();
-        if (storageType.isPrimitive() && storageType != int.class) {
-            throw new UnsupportedOperationException("Unsupported field layout: " + field);
-        }
         Class<?> protectedReceiver = Modifier.isProtected(field.getModifiers())
                 && !VerifyAccess.isSamePackage(caller, field.getDeclaringClass())
                 ? caller : null;
-        int layout = U.fieldLayout(field);
-        // Ordinary racy initialization uses only the receiver's field and a CAS.
-        FieldBinding binding = mode == Mode.SERIALIZED || layout != Unsafe.NON_FLAT_LAYOUT
-                ? bindingFor(field) : null;
-        if (storageType == int.class) {
-            return new IntFieldInitializer<>(field, mode, binding, receiverType,
-                    protectedReceiver, computingFunction);
+        if (storageType.isPrimitive()) {
+            if (mode == Mode.NONE) {
+                return new PlainPrimitiveFieldInitializer<>(field, receiverType, protectedReceiver, computingFunction);
+            }
+            if (storageType == int.class) {
+                return new IntFieldInitializer<>(field, mode, receiverType,
+                        protectedReceiver, computingFunction);
+            }
+            throw new UnsupportedOperationException("Unsupported field layout: " + field);
         }
-        return new ReferenceFieldInitializer<>(field, layout, mode, binding, receiverType,
+        return new ReferenceFieldInitializer<>(field, mode, receiverType,
                 protectedReceiver, resultType, computingFunction);
     }
 
     static <T, R> UncoordinatedFieldInitializer<T, R> uncoordinated(
             Class<?> caller, Class<? super T> receiverType, Class<? super R> resultType,
             String name, Function<? super T, ? extends R> computingFunction) {
-        FieldInitializer<T, R> initializer = of(caller, Mode.RACE_TO_PUBLISH, receiverType,
+        FieldInitializer<T, R> initializer = of(caller, Mode.NONE, receiverType,
                 resultType, name, computingFunction);
         if (initializer instanceof ReferenceFieldInitializer<T, R> reference) {
-            return reference::getOrComputeUncoordinated;
+            return reference::get;
         }
         throw new IllegalArgumentException("Expected a reference instance field");
     }
 
-    // Share coordination for a field even when selected through different receiver classes.
+    // Initializers selecting the same flat field share a lock for atomic installation.
     // The association does not keep the declaring class alive.
-    private static final ClassValue<Map<Field, FieldBinding>> BINDINGS = new ClassValue<>() {
+    private static final ClassValue<Map<Field, Object>> FLAT_FIELD_LOCKS = new ClassValue<>() {
         @Override
-        protected Map<Field, FieldBinding> computeValue(Class<?> declaringClass) {
+        protected Map<Field, Object> computeValue(Class<?> declaringClass) {
             return new HashMap<>();
         }
     };
 
-    private static FieldBinding bindingFor(Field field) {
-        var fields = BINDINGS.get(field.getDeclaringClass());
-        synchronized (fields) {
-            FieldBinding binding = fields.get(field);
-            if (binding == null) {
-                binding = new FieldBinding();
-                fields.put(field, binding);
+    private static Object flatFieldLock(Field field) {
+        var locks = FLAT_FIELD_LOCKS.get(field.getDeclaringClass());
+        synchronized (locks) {
+            Object lock = locks.get(field);
+            if (lock == null) {
+                lock = new Object();
+                locks.put(field, lock);
             }
-            return binding;
-        }
-    }
-
-    private static final class FieldBinding {
-        private IdentityHashMap<Object, Boolean> computingReceivers;
-
-        // The receiver's monitor is reentrant. Track which field is being computed
-        // so that a nested initializer for a different field can use the same receiver.
-        synchronized void beginComputation(Object receiver) {
-            if (computingReceivers == null) {
-                computingReceivers = new IdentityHashMap<>();
-            }
-            if (computingReceivers.put(receiver, Boolean.TRUE) != null) {
-                throw new IllegalStateException("Recursive lazy field computation");
-            }
-        }
-
-        synchronized void endComputation(Object receiver) {
-            computingReceivers.remove(receiver);
+            return lock;
         }
     }
 
     @TrustFinalFields
     private abstract static class InstanceFieldInitializer<T, R> implements FieldInitializer<T, R> {
         final long offset;
-        final FieldBinding binding;
         final Mode mode;
         private final Class<? super T> receiverType;
         private final Class<?> protectedReceiver;
         private final Function<? super T, ? extends R> computingFunction;
 
-        InstanceFieldInitializer(Field field, Mode mode, FieldBinding binding,
+        InstanceFieldInitializer(Field field, Mode mode,
                                  Class<? super T> receiverType, Class<?> protectedReceiver,
                                  Function<? super T, ? extends R> computingFunction) {
             this.offset = U.objectFieldOffset(field);
             this.mode = mode;
-            this.binding = binding;
             this.receiverType = receiverType;
             this.protectedReceiver = protectedReceiver;
             this.computingFunction = computingFunction;
@@ -172,13 +150,23 @@ public final class LazyFieldInitializerImpl {
             return Objects.requireNonNull(computingFunction.apply(receiver));
         }
 
-        // null means that the location has not been initialized.
+        // Use ordinary plain or acquire loads so the managed field retains its
+        // normal constant-folding rules. Return null for uninitialized storage.
         abstract R read(T receiver);
         abstract R checkedCandidate(T receiver);
         abstract R install(T receiver, R candidate);
 
         final R onMiss(T receiver) {
-            if (mode == Mode.RACE_TO_PUBLISH) {
+            if (mode == Mode.NONE) {
+                R candidate = checkedCandidate(receiver);
+                // A nested computation on this thread may have installed a value.
+                R observed = read(receiver);
+                if (observed != null) {
+                    return observed;
+                }
+                return install(receiver, candidate);
+            }
+            if (mode == Mode.PUBLICATION) {
                 return install(receiver, checkedCandidate(receiver));
             }
             synchronized (receiver) {
@@ -186,23 +174,18 @@ public final class LazyFieldInitializerImpl {
                 if (observed != null) {
                     return observed;
                 }
-                binding.beginComputation(receiver);
-                try {
-                    // A RACE_TO_PUBLISH initializer can also select this field.
-                    return install(receiver, checkedCandidate(receiver));
-                } finally {
-                    binding.endComputation(receiver);
-                }
+                // A nested computation or a PUBLICATION initializer may install the value first.
+                return install(receiver, checkedCandidate(receiver));
             }
         }
     }
 
     @TrustFinalFields
     private static final class IntFieldInitializer<T, R> extends InstanceFieldInitializer<T, R> {
-        IntFieldInitializer(Field field, Mode mode, FieldBinding binding,
+        IntFieldInitializer(Field field, Mode mode,
                             Class<? super T> receiverType, Class<?> protectedReceiver,
                             Function<? super T, ? extends R> computingFunction) {
-            super(field, mode, binding, receiverType, protectedReceiver, computingFunction);
+            super(field, mode, receiverType, protectedReceiver, computingFunction);
         }
 
         @Override
@@ -238,22 +221,90 @@ public final class LazyFieldInitializerImpl {
     }
 
     @TrustFinalFields
+    private static final class PlainPrimitiveFieldInitializer<T, R> extends InstanceFieldInitializer<T, R> {
+        private final Wrapper kind;
+        private final Object defaultValue;
+
+        PlainPrimitiveFieldInitializer(Field field, Class<? super T> receiverType, Class<?> protectedReceiver,
+                                       Function<? super T, ? extends R> computingFunction) {
+            super(field, Mode.NONE, receiverType, protectedReceiver, computingFunction);
+            kind = Wrapper.forPrimitiveType(field.getType());
+            defaultValue = kind.zero();
+        }
+
+        @Override
+        @ForceInline
+        public R get(T receiver) {
+            R value = read(checkedReceiver(receiver));
+            return value != null ? value : onMiss(receiver);
+        }
+
+        @Override
+        R checkedCandidate(T receiver) {
+            R candidate = compute(receiver);
+            kind.wrapperType().cast(candidate);
+            // Wrapper equality distinguishes positive and negative floating-point zero.
+            if (defaultValue.equals(candidate)) {
+                throw new IllegalArgumentException("Cannot install the default value in a "
+                        + kind.primitiveType().getTypeName() + " field");
+            }
+            return candidate;
+        }
+
+        @Override
+        @SuppressWarnings("unchecked") // Each branch boxes the declared field type.
+        R read(T receiver) {
+            Object value = switch (kind) {
+                case BOOLEAN -> U.getBoolean(receiver, offset);
+                case BYTE    -> U.getByte(receiver, offset);
+                case SHORT   -> U.getShort(receiver, offset);
+                case CHAR    -> U.getChar(receiver, offset);
+                case INT     -> U.getInt(receiver, offset);
+                case LONG    -> U.getLong(receiver, offset);
+                case FLOAT   -> U.getFloat(receiver, offset);
+                case DOUBLE  -> U.getDouble(receiver, offset);
+                default      -> throw new AssertionError(kind);
+            };
+            return defaultValue.equals(value) ? null : (R) value;
+        }
+
+        @Override
+        R install(T receiver, R candidate) {
+            switch (kind) {
+                case BOOLEAN -> U.putBoolean(receiver, offset, (Boolean) candidate);
+                case BYTE    -> U.putByte(receiver, offset, (Byte) candidate);
+                case SHORT   -> U.putShort(receiver, offset, (Short) candidate);
+                case CHAR    -> U.putChar(receiver, offset, (Character) candidate);
+                case INT     -> U.putInt(receiver, offset, (Integer) candidate);
+                case LONG    -> U.putLong(receiver, offset, (Long) candidate);
+                case FLOAT   -> U.putFloat(receiver, offset, (Float) candidate);
+                case DOUBLE  -> U.putDouble(receiver, offset, (Double) candidate);
+                default      -> throw new AssertionError(kind);
+            }
+            return candidate;
+        }
+    }
+
+    @TrustFinalFields
     private static final class ReferenceFieldInitializer<T, R> extends InstanceFieldInitializer<T, R> {
         private final Class<?> storageType;
         private final Class<?> candidateType;
         private final Class<?> readCheck;
         private final int layout;
+        private final Object flatFieldLock;
 
-        ReferenceFieldInitializer(Field field, int layout, Mode mode, FieldBinding binding,
+        ReferenceFieldInitializer(Field field, Mode mode,
                                   Class<? super T> receiverType, Class<?> protectedReceiver,
                                   Class<? super R> resultType, Function<? super T, ? extends R> compute) {
-            super(field, mode, binding, receiverType, protectedReceiver, compute);
+            super(field, mode, receiverType, protectedReceiver, compute);
             this.storageType = field.getType();
             // Both bounds apply to a new value. The field itself guarantees its
             // declared type on a hit, so only a narrower result token needs a cast.
             this.readCheck = resultType.isAssignableFrom(storageType) ? null : resultType;
             this.candidateType = readCheck == null ? storageType : resultType;
-            this.layout = layout;
+            this.layout = U.fieldLayout(field);
+            this.flatFieldLock = mode != Mode.NONE && layout != Unsafe.NON_FLAT_LAYOUT
+                    ? flatFieldLock(field) : null;
         }
 
         @Override
@@ -272,9 +323,17 @@ public final class LazyFieldInitializerImpl {
 
         @Override
         R install(T receiver, R candidate) {
+            if (mode == Mode.NONE) {
+                if (layout == Unsafe.NON_FLAT_LAYOUT) {
+                    U.putReference(receiver, offset, candidate);
+                } else {
+                    U.putFlatValue(receiver, offset, layout, storageType, candidate);
+                }
+                return candidate;
+            }
             if (layout != Unsafe.NON_FLAT_LAYOUT) {
                 // Publication is atomic across all initializers selecting this field.
-                synchronized (binding) {
+                synchronized (flatFieldLock) {
                     R winner = read(receiver);
                     if (winner != null) {
                         return winner;
@@ -292,6 +351,11 @@ public final class LazyFieldInitializerImpl {
 
         @Override
         R read(T receiver) {
+            if (mode == Mode.NONE) {
+                return checkedResult(layout == Unsafe.NON_FLAT_LAYOUT
+                        ? U.getReference(receiver, offset)
+                        : U.getFlatValue(receiver, offset, layout, storageType));
+            }
             Object value = layout == Unsafe.NON_FLAT_LAYOUT
                     ? U.getReferenceAcquire(receiver, offset)
                     : U.getFlatValueAcquire(receiver, offset, layout, storageType);
@@ -302,33 +366,6 @@ public final class LazyFieldInitializerImpl {
         @SuppressWarnings("unchecked")
         private R checkedResult(Object value) {
             return (R) (readCheck == null ? value : readCheck.cast(value));
-        }
-
-        @ForceInline
-        R getOrComputeUncoordinated(T receiver) {
-            R observed = readPlain(checkedReceiver(receiver));
-            return observed != null ? observed : computeAndInstallPlain(receiver);
-        }
-
-        private R computeAndInstallPlain(T receiver) {
-            R candidate = checkedCandidate(receiver);
-            // The user's computation may have reentered and filled this field.
-            R installed = readPlain(receiver);
-            if (installed != null) {
-                return installed;
-            }
-            if (layout == Unsafe.NON_FLAT_LAYOUT) {
-                U.putReference(receiver, offset, candidate);
-            } else {
-                U.putFlatValue(receiver, offset, layout, storageType, candidate);
-            }
-            return candidate;
-        }
-
-        private R readPlain(T receiver) {
-            return checkedResult(layout == Unsafe.NON_FLAT_LAYOUT
-                    ? U.getReference(receiver, offset)
-                    : U.getFlatValue(receiver, offset, layout, storageType));
         }
     }
 }

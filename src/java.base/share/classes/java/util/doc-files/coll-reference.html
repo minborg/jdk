@@ -274,7 +274,9 @@ identity</strong> - All mutator methods throw
 UnsupportedOperationException</code></a>, including operations that would
 have no effect. Lazy collections are
 <a href="../../lang/doc-files/ValueBased.html">value-based</a>, and callers
-should treat equal instances as interchangeable.
+should treat equal instances as interchangeable subject to the
+<a href="#lazy-collections-computation">thread-confinement requirement</a>
+of <code>NONE</code>.
 Callers should avoid relying on a lazy collection's
 identity or using it for synchronization. The iteration order of set elements
 and map entries is unspecified.</li>
@@ -285,13 +287,18 @@ list index, map key, or set membership candidate. When a lookup triggers computa
 for a map or set, the computing function receives the stored key or candidate
 that equals the lookup object. Each installed value or
 recorded failure remains cached for the lifetime of the collection. The collection
-and any view that accesses the same result share that outcome. With
-<a href="../Lazy.Mode.html#AT_MOST_ONCE"><code>AT_MOST_ONCE</code></a> or
-<a href="../Lazy.Mode.html#SERIALIZED"><code>SERIALIZED</code></a>,
+and any view that accesses the same result share that outcome.
+With <a href="../Lazy.Mode.html#NONE"><code>NONE</code></a>, the caller must
+confine the entire collection and its views to one thread, including during
+traversal. This mode uses plain reads and writes of the cached results.
+With <a href="../Lazy.Mode.html#INITIALIZATION"><code>INITIALIZATION</code></a>,
 requesting a result that the same thread is already computing, even through a view,
 throws <a href="../../lang/IllegalStateException.html"><code>IllegalStateException</code></a>.
-With <a href="../Lazy.Mode.html#RACE_TO_PUBLISH"><code>RACE_TO_PUBLISH</code></a>,
-recursive access is unchecked.
+With <code>NONE</code>,
+<a href="../Lazy.Mode.html#PUBLICATION"><code>PUBLICATION</code></a>, or
+<a href="../Lazy.Mode.html#EXECUTION"><code>EXECUTION</code></a>, recursive
+access is unchecked. If a nested computation installs the result through a
+view, the parent collection and its other views observe that same result.
 See <a href="../Lazy.html#thread-safety">Thread safety and memory effects</a>
 for coordination, publication, and interruption, and the rules for
 <a href="../Lazy.html#recursion">recursive access</a> and
@@ -304,10 +311,10 @@ that failure according to the selected mode, even if a reentrant call has
 exhausted the iterator.
 After a failed membership computation, a set iterator keeps the candidate for
 its next membership test. An iterator over a map's values likewise keeps the
-key after a failed value computation. In <code>RACE_TO_PUBLISH</code> or
-<code>SERIALIZED</code> mode, an iterator that revisits a pending result may
+key after a failed value computation. In <code>NONE</code>, <code>PUBLICATION</code>, or
+<code>EXECUTION</code> mode, an iterator that revisits a pending result may
 retry the computation or observe a value installed in the meantime.
-In <code>AT_MOST_ONCE</code> mode it observes the recorded failure.
+In <code>INITIALIZATION</code> mode it observes the recorded failure.
 If a reentrant call has already advanced the iterator past that candidate or
 key, traversal resumes from the new position. If a reentrant call consumes
 the element that an outer <code>next()</code> or <code>previous()</code> call
@@ -342,9 +349,8 @@ These collections are not <a href="../../io/Serializable.html"><code>
 Serializable</code></a>, even if their contents or computing functions
 are serializable.</li>
 <li id="lazy-collections-performance"><strong>Performance</strong> -
-Cached results may be eligible for optimizations such as constant
-folding, as described in <a href=
-"../Lazy.html#performance">Lazy</a>.</li>
+Reads of installed list elements, map values, and set membership decisions
+are eligible for <a href="../Lazy.html#performance">constant folding</a>.</li>
 </ul>
 </li>
 <li><strong>Legacy implementations</strong> - Older collection

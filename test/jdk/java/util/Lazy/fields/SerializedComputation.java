@@ -23,7 +23,7 @@
 
 /*
  * @test
- * @summary Serialized field initializers hold the receiver's monitor and detect recursion per receiver and field
+ * @summary Execution-mode field initializers hold the receiver's monitor and allow reentrant computation
  * @library /test/lib
  * @enablePreview
  * @run junit SerializedComputation
@@ -40,8 +40,8 @@ import java.util.concurrent.atomic.AtomicInteger;
 import jdk.test.lib.Utils;
 import org.junit.jupiter.api.Test;
 
-import static java.util.Lazy.Mode.RACE_TO_PUBLISH;
-import static java.util.Lazy.Mode.SERIALIZED;
+import static java.util.Lazy.Mode.PUBLICATION;
+import static java.util.Lazy.Mode.EXECUTION;
 import static org.junit.jupiter.api.Assertions.*;
 
 public class SerializedComputation {
@@ -58,8 +58,8 @@ public class SerializedComputation {
     @Test
     void computingFunctionHoldsReceiverMonitor() {
         var cell = new Cell();
-        var reference = Lazy.ofField(SERIALIZED, Cell.class, Boolean.class, "serialized", Thread::holdsLock);
-        var primitive = Lazy.ofField(SERIALIZED, Cell.class, int.class, "number", receiver -> {
+        var reference = Lazy.ofField(EXECUTION, Cell.class, Boolean.class, "serialized", Thread::holdsLock);
+        var primitive = Lazy.ofField(EXECUTION, Cell.class, int.class, "number", receiver -> {
             assertTrue(Thread.holdsLock(receiver));
             return 42;
         });
@@ -70,7 +70,7 @@ public class SerializedComputation {
     @Test
     void receiverMonitorOwnerCanInitializeAheadOfBlockedCaller() throws Exception {
         var cell = new Cell();
-        var initializer = Lazy.ofField(SERIALIZED, Cell.class, Object.class, "serialized", _ -> new Object());
+        var initializer = Lazy.ofField(EXECUTION, Cell.class, Object.class, "serialized", _ -> new Object());
         var contender = new FutureTask<>(() -> initializer.get(cell));
         var owner = new FutureTask<>(() -> {
             synchronized (cell) {
@@ -93,13 +93,13 @@ public class SerializedComputation {
         var release = new CountDownLatch(1);
         var calls = new AtomicInteger();
         Object result = new Object();
-        var first = Lazy.ofField(SERIALIZED, Cell.class, Object.class, "serialized", _ -> {
+        var first = Lazy.ofField(EXECUTION, Cell.class, Object.class, "serialized", _ -> {
             calls.incrementAndGet();
             entered.countDown();
             await(release);
             return result;
         });
-        var second = Lazy.ofField(SERIALIZED, Child.class, Object.class, "serialized",
+        var second = Lazy.ofField(EXECUTION, Child.class, Object.class, "serialized",
                 _ -> fail("The first initializer must install the result"));
         var winner = new FutureTask<>(() -> first.get(receiver));
         var waiter = new FutureTask<>(() -> {
@@ -122,11 +122,15 @@ public class SerializedComputation {
     }
 
     @Test
-    void recursiveAccessThroughAnotherInitializer() {
+    void nestedInstallationSurvivesFailureThroughAnotherInitializer() {
         var receiver = new Child();
-        var nested = Lazy.ofField(SERIALIZED, Cell.class, Integer.class, "serialized", _ -> 17);
-        var outer = Lazy.ofField(SERIALIZED, Child.class, Integer.class, "serialized", nested::get);
-        assertThrows(IllegalStateException.class, () -> outer.get(receiver));
+        var failure = new IllegalArgumentException();
+        var nested = Lazy.ofField(EXECUTION, Cell.class, Integer.class, "serialized", _ -> 17);
+        var outer = Lazy.ofField(EXECUTION, Child.class, Integer.class, "serialized", cell -> {
+            assertEquals(17, nested.get(cell));
+            throw failure;
+        });
+        assertSame(failure, assertThrows(IllegalArgumentException.class, () -> outer.get(receiver)));
         assertEquals(17, nested.get(receiver));
         assertEquals(17, outer.get(receiver));
     }
@@ -137,15 +141,15 @@ public class SerializedComputation {
         var entered = new CountDownLatch(1);
         var release = new CountDownLatch(1);
         var winner = new Object();
-        var observer = Lazy.ofField(SERIALIZED, Cell.class, Object.class, "serialized",
+        var observer = Lazy.ofField(EXECUTION, Cell.class, Object.class, "serialized",
                 _ -> fail("Already installed"));
-        var serialized = Lazy.ofField(SERIALIZED, Cell.class, Object.class, "serialized", cell -> {
+        var serialized = Lazy.ofField(EXECUTION, Cell.class, Object.class, "serialized", cell -> {
             entered.countDown();
             await(release);
             assertSame(winner, observer.get(cell));
             return new Object();
         });
-        var racy = Lazy.ofField(RACE_TO_PUBLISH, Child.class, Object.class, "serialized", _ -> winner);
+        var racy = Lazy.ofField(PUBLICATION, Child.class, Object.class, "serialized", _ -> winner);
         var slow = new FutureTask<>(() -> serialized.get(receiver));
         Thread.ofPlatform().daemon().start(slow);
         try {
@@ -162,9 +166,9 @@ public class SerializedComputation {
 
     @Test
     void otherReceiversAndOtherFieldsAreIndependent() {
-        var inner = Lazy.ofField(SERIALIZED, Cell.class, String.class, "serialized", _ -> "inner");
-        var otherField = Lazy.ofField(SERIALIZED, Cell.class, String.class, "nested", _ -> "field");
-        var outer = Lazy.ofField(SERIALIZED, Cell.class, String.class, "serialized", cell ->
+        var inner = Lazy.ofField(EXECUTION, Cell.class, String.class, "serialized", _ -> "inner");
+        var otherField = Lazy.ofField(EXECUTION, Cell.class, String.class, "nested", _ -> "field");
+        var outer = Lazy.ofField(EXECUTION, Cell.class, String.class, "serialized", cell ->
                 inner.get(new Cell()) + otherField.get(cell));
         assertEquals("innerfield", outer.get(new Cell()));
     }
@@ -174,7 +178,7 @@ public class SerializedComputation {
         var cell = new Cell();
         var attempts = new AtomicInteger();
         var failure = new IllegalArgumentException();
-        var f = Lazy.ofField(SERIALIZED, Cell.class, String.class, "serialized", _ -> {
+        var f = Lazy.ofField(EXECUTION, Cell.class, String.class, "serialized", _ -> {
             if (attempts.getAndIncrement() == 0) throw failure;
             return "value";
         });

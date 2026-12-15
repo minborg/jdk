@@ -69,7 +69,7 @@ final class LazyCollections {
             this.elements = newGenericArray(size);
             this.functionHolder = new FunctionHolder<>(computingFunction, size);
             this.mutexes = new Mutexes(size);
-            this.throwables = mode == Lazy.Mode.AT_MOST_ONCE ? new Throwables(size) : null;
+            this.throwables = mode == Lazy.Mode.INITIALIZATION ? new Throwables(size) : null;
             super(size);
         }
 
@@ -155,6 +155,39 @@ final class LazyCollections {
         V apply(K key, int index);
     }
 
+    private static final class PlainValues<K, V> implements IndexedFunction<K, V> {
+        @Stable
+        private final V[] values;
+        private IndexedFunction<K, V> function;
+        private int remaining;
+
+        PlainValues(int size, int backingSize, IndexedFunction<K, V> function) {
+            values = newGenericArray(backingSize);
+            this.function = size == 0 ? null : function;
+            remaining = size;
+        }
+
+        @Override
+        public V apply(K key, int index) {
+            V installed = values[index];
+            return installed != null ? installed : compute(key, index);
+        }
+
+        private V compute(K key, int index) {
+            V candidate = Objects.requireNonNull(function.apply(key, index));
+            // A nested computation on this thread may already have installed a value.
+            V installed = values[index];
+            if (installed != null) {
+                return installed;
+            }
+            values[index] = candidate;
+            if (--remaining == 0) {
+                function = null;
+            }
+            return candidate;
+        }
+    }
+
     private static final class PublishingValues<K, V> implements IndexedFunction<K, V> {
         @Stable
         private final V[] values;
@@ -192,13 +225,14 @@ final class LazyCollections {
 
     }
 
+    @jdk.internal.vm.annotation.TrustFinalFields
     @jdk.internal.ValueBased
-    private static final class PublishingList<E> extends AbstractLazyList<E> {
-        private final PublishingValues<Void, E> values;
+    private static final class IndexedLazyList<E> extends AbstractLazyList<E> {
+        private final IndexedFunction<Void, E> values;
 
-        PublishingList(int size, IntFunction<? extends E> function) {
+        IndexedLazyList(int size, IndexedFunction<Void, E> values) {
             super(size);
-            values = new PublishingValues<>(size, size, (_, i) -> function.apply(i));
+            this.values = values;
         }
 
         @Override
@@ -327,7 +361,7 @@ final class LazyCollections {
             super(function, size);
             values = newGenericArray(backingSize);
             mutexes = new Mutexes(backingSize);
-            throwables = mode == Lazy.Mode.AT_MOST_ONCE ? new Throwables(backingSize) : null;
+            throwables = mode == Lazy.Mode.INITIALIZATION ? new Throwables(backingSize) : null;
         }
 
         @Override
@@ -360,8 +394,9 @@ final class LazyCollections {
                                 Function<? super K, ? extends V> computingFunction) {
             this.size = keySet.size();
             this.functionHolder = switch (mode) {
-                case AT_MOST_ONCE, SERIALIZED -> new SerializedMapValues<>(mode, size, backingSize, computingFunction);
-                case RACE_TO_PUBLISH -> new PublishingValues<>(size, backingSize, (key, _) -> computingFunction.apply(key));
+                case NONE -> new PlainValues<>(size, backingSize, (key, _) -> computingFunction.apply(key));
+                case PUBLICATION -> new PublishingValues<>(size, backingSize, (key, _) -> computingFunction.apply(key));
+                case EXECUTION, INITIALIZATION -> new SerializedMapValues<>(mode, size, backingSize, computingFunction);
             };
             this.keySet = keySet;
             this.entrySet = LazyMapEntrySet.of(this);
@@ -843,33 +878,36 @@ final class LazyCollections {
             // There must be an exception
             throw cannotReachHere(functionHolder, input);
         }
-        preventReentry(mutex, input);
+        if (throwables != null && Thread.holdsLock(mutex)) {
+            throw new IllegalStateException("Recursive initialization of a lazy collection is illegal: " + describeInput(input));
+        }
         synchronized (mutex) {
-            final T t = array[index];  // Plain semantics suffice here
-            if (t == null) {
-                throwIfPreviousException(index, throwables, input);
-                try {
-                    final T newValue = Objects.requireNonNull(compute.apply(functionHolder.function(), input));
-
-                    // Same-result reentry is rejected before entering this monitor.
-                    set(array, index, mutex, newValue);
-                    return newValue;
-                } catch (Throwable x) {
-                    if (throwables == null) {
-                        throw x;
-                    }
-                    throwables.set(index, x);
-                    // Wrap the initial throwable without pinning its class loader.
-                    throw noSuchElementException(x.getClass().getName(), input, x);
-                } finally {
-                    // A retryable failure keeps both the function and the same per-result mutex.
-                    if (throwables != null || array[index] != null) {
-                        functionHolder.countDown();
-                        mutexes.releaseMutex(offset);
-                    }
-                }
+            T installed = array[index];  // Plain semantics suffice under the monitor.
+            if (installed != null) {
+                return installed;
             }
-            return t;
+            throwIfPreviousException(index, throwables, input);
+            final T candidate;
+            try {
+                candidate = Objects.requireNonNull(compute.apply(functionHolder.function(), input));
+            } catch (Throwable x) {
+                if (throwables == null) {
+                    throw x;
+                }
+                throwables.set(index, x);
+                functionHolder.countDown();
+                mutexes.releaseMutex(offset);
+                throw noSuchElementException(x.getClass().getName(), input, x);
+            }
+            // A reentrant EXECUTION computation may have installed the result and retired its mutex.
+            installed = array[index];
+            if (installed != null) {
+                return installed;
+            }
+            UNSAFE.putReferenceRelease(array, offset, candidate);
+            functionHolder.countDown();
+            mutexes.releaseMutex(offset);
+            return candidate;
         }
     }
 
@@ -903,21 +941,6 @@ final class LazyCollections {
 
     private static InternalError cannotReachHere(FunctionHolder<?> functionHolder, Object input) {
         return new InternalError("cannot reach here: " + functionHolder.function() + " for " + describeInput(input));
-    }
-
-    private static void preventReentry(Object mutex, Object input) {
-        if (Thread.holdsLock(mutex)) {
-            throw new IllegalStateException("Recursive initialization of a lazy collection is illegal: " + describeInput(input));
-        }
-    }
-
-    private static <T> void set(T[] array, int index, Object mutex, T newValue) {
-        assert Thread.holdsLock(mutex) : index + "didn't hold " + mutex;
-        // We know we hold the monitor here so plain semantic is enough
-        // This is an extra safety net to emulate a CAS op.
-        if (array[index] == null) {
-            UNSAFE.putReferenceRelease(array, Unsafe.ARRAY_OBJECT_BASE_OFFSET + Unsafe.ARRAY_OBJECT_INDEX_SCALE * (long) index, newValue);
-        }
     }
 
     /**
@@ -972,8 +995,11 @@ final class LazyCollections {
 
     static <E> List<E> ofLazyList(Lazy.Mode mode, int size, IntFunction<? extends E> function) {
         return switch (mode) {
-            case AT_MOST_ONCE, SERIALIZED -> new LazyList<>(mode, size, function);
-            case RACE_TO_PUBLISH -> new PublishingList<>(size, function);
+            case NONE -> new IndexedLazyList<>(size,
+                    new PlainValues<>(size, size, (_, i) -> function.apply(i)));
+            case PUBLICATION -> new IndexedLazyList<>(size,
+                    new PublishingValues<>(size, size, (_, i) -> function.apply(i)));
+            case EXECUTION, INITIALIZATION -> new LazyList<>(mode, size, function);
         };
     }
 

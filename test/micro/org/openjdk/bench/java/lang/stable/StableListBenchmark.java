@@ -58,10 +58,10 @@ public class StableListBenchmark {
     private static final int SIZE = 100;
     private static final IntFunction<Integer> IDENTITY = i -> i;
 
-    private static final List<Integer> LIST = Lazy.ofList(Lazy.Mode.AT_MOST_ONCE, SIZE, IDENTITY);
+    private static final List<Integer> LIST = Lazy.ofList(Lazy.Mode.INITIALIZATION, SIZE, IDENTITY);
     private static final IntFunction<Integer> INT_FUNCTION = LIST::get;
 
-    private final List<Integer> list = Lazy.ofList(Lazy.Mode.AT_MOST_ONCE, SIZE, IDENTITY);
+    private final List<Integer> list = Lazy.ofList(Lazy.Mode.INITIALIZATION, SIZE, IDENTITY);
     private final IntFunction<Integer> intFunction = list::get;
 
     @Benchmark

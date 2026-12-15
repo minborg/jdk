@@ -50,10 +50,10 @@ import jdk.incubator.json.JsonString;
 public final class JsonStringImpl implements JsonString, JsonValueSupport {
 
     private static final Lazy.FieldInitializer<JsonStringImpl, String> JSON_STRING =
-            Lazy.ofField(Lazy.Mode.RACE_TO_PUBLISH, JsonStringImpl.class, String.class, "jsonStr",
+            Lazy.ofField(Lazy.Mode.PUBLICATION, JsonStringImpl.class, String.class, "jsonStr",
                     JsonStringImpl::initJsonStr);
     private static final Lazy.FieldInitializer<JsonStringImpl, String> VALUE =
-            Lazy.ofField(Lazy.Mode.RACE_TO_PUBLISH, JsonStringImpl.class, String.class, "value",
+            Lazy.ofField(Lazy.Mode.PUBLICATION, JsonStringImpl.class, String.class, "value",
                     JsonStringImpl::unescape);
 
     private final char[] doc;

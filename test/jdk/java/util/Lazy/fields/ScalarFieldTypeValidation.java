@@ -34,15 +34,24 @@ import java.lang.invoke.ReflectiveAccessOnly;
 import java.util.Lazy;
 import java.util.Lazy.FieldInitializer;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicReference;
 
 import org.junit.jupiter.api.Test;
 
-import static java.util.Lazy.Mode.RACE_TO_PUBLISH;
+import static java.util.Lazy.Mode.NONE;
+import static java.util.Lazy.Mode.PUBLICATION;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
 public class ScalarFieldTypeValidation {
     private static class Fields {
+        @ReflectiveAccessOnly private boolean flag;
+        @ReflectiveAccessOnly private byte octet;
+        @ReflectiveAccessOnly private char character;
+        @ReflectiveAccessOnly private short small;
+        @ReflectiveAccessOnly private int integer;
+        @ReflectiveAccessOnly private float single;
+        @ReflectiveAccessOnly private double decimal;
         @ReflectiveAccessOnly
         private long value;
         @ReflectiveAccessOnly
@@ -63,15 +72,45 @@ public class ScalarFieldTypeValidation {
         }
     }
 
+    @Test
+    void plainInitializationOfEveryPrimitive() {
+        checkPlainPrimitive(boolean.class, "flag", false, true);
+        checkPlainPrimitive(byte.class, "octet", (byte) 0, (byte) -1);
+        checkPlainPrimitive(char.class, "character", (char) 0, 'x');
+        checkPlainPrimitive(short.class, "small", (short) 0, (short) -1234);
+        checkPlainPrimitive(int.class, "integer", 0, Integer.MAX_VALUE);
+        checkPlainPrimitive(long.class, "value", 0L, Long.MIN_VALUE);
+        checkPlainPrimitive(float.class, "single", 0.0f, -0.0f);
+        checkPlainPrimitive(double.class, "decimal", 0.0d, -0.0d);
+    }
+
+    @SuppressWarnings("unchecked") // Pass candidates through an erased result type to exercise the runtime checks.
+    private static void checkPlainPrimitive(Class<?> type, String field, Object zero, Object value) {
+        for (Class<?> token : List.of(type, value.getClass())) {
+            var candidate = new AtomicReference<>();
+            var receiver = new Fields();
+            var initializer = Lazy.ofField(NONE, Fields.class, (Class<Object>) token, field, _ -> candidate.get());
+            assertThrows(NullPointerException.class, () -> initializer.get(receiver));
+            candidate.set(type == int.class ? Long.valueOf(1) : (Object) Integer.valueOf(1));
+            assertThrows(ClassCastException.class, () -> initializer.get(receiver));
+            candidate.set(zero);
+            assertThrows(IllegalArgumentException.class, () -> initializer.get(receiver));
+            candidate.set(value);
+            assertEquals(value, initializer.get(receiver));
+            candidate.set(null);
+            assertEquals(value, initializer.get(receiver));
+        }
+    }
+
     private static void checkPrimitiveField(Class<?> token, Class<? extends Exception> expected) {
-        assertThrows(expected, () -> Lazy.ofField(RACE_TO_PUBLISH,
+        assertThrows(expected, () -> Lazy.ofField(PUBLICATION,
                 Fields.class, token, "value", _ -> unexpectedComputation()),
                 token.getTypeName());
     }
 
     @Test
     void erasedTokenForParameterizedResult() {
-        FieldInitializer<Fields, List<Attribute<?>>> instance = Lazy.ofField(RACE_TO_PUBLISH,
+        FieldInitializer<Fields, List<Attribute<?>>> instance = Lazy.ofField(PUBLICATION,
                 Fields.class, List.class, "attributes", _ -> List.of());
         assertEquals(List.of(), instance.get(new Fields()));
     }
@@ -79,7 +118,7 @@ public class ScalarFieldTypeValidation {
     @Test
     void referenceFieldRejectsPrimitiveOrUnrelatedResultToken() {
         for (Class<?> token : List.of(int.class, String.class)) {
-            assertThrows(IllegalArgumentException.class, () -> Lazy.ofField(RACE_TO_PUBLISH,
+            assertThrows(IllegalArgumentException.class, () -> Lazy.ofField(PUBLICATION,
                     Fields.class, token, "attributes", _ -> unexpectedComputation()),
                     token.getTypeName());
         }

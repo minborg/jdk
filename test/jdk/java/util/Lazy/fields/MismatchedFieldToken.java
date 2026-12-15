@@ -32,14 +32,14 @@ import java.lang.invoke.ReflectiveAccessOnly;
 import java.util.Lazy;
 import java.util.Lazy.FieldInitializer;
 
-import static java.util.Lazy.Mode.RACE_TO_PUBLISH;
+import static java.util.Lazy.Mode.PUBLICATION;
 
 class MismatchedFieldToken {
     @ReflectiveAccessOnly
     private long value;
 
     FieldInitializer<MismatchedFieldToken, Integer> initializer() {
-        return Lazy.ofField(RACE_TO_PUBLISH, MismatchedFieldToken.class, long.class,
+        return Lazy.ofField(PUBLICATION, MismatchedFieldToken.class, long.class,
                 "value", _ -> 1);
     }
 }

@@ -34,7 +34,7 @@ import java.util.Lazy;
 
 import org.junit.jupiter.api.Test;
 
-import static java.util.Lazy.Mode.RACE_TO_PUBLISH;
+import static java.util.Lazy.Mode.PUBLICATION;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
@@ -68,7 +68,7 @@ public class FieldAnnotationValidation {
     @Test
     void annotatedFieldsPassValidation() {
         acceptsInstance(Fields.class, String.class, "instanceMarked");
-        var f = Lazy.ofField(RACE_TO_PUBLISH, Fields.class, String[].class, "array",
+        var f = Lazy.ofField(PUBLICATION, Fields.class, String[].class, "array",
                 _ -> new String[] { "value" });
         assertEquals("value", f.get(new Fields())[0]);
     }
@@ -96,12 +96,12 @@ public class FieldAnnotationValidation {
     }
 
     private static <T> void acceptsInstance(Class<T> owner, Class<?> type, String name) {
-        Lazy.ofField(RACE_TO_PUBLISH, owner, type, name, _ -> unexpectedComputation());
+        Lazy.ofField(PUBLICATION, owner, type, name, _ -> unexpectedComputation());
     }
 
     private static <T> void rejectsInstance(Class<T> owner, Class<?> type, String name) {
         assertThrows(IllegalArgumentException.class, () ->
-                Lazy.ofField(RACE_TO_PUBLISH, owner, type, name,
+                Lazy.ofField(PUBLICATION, owner, type, name,
                         _ -> unexpectedComputation()));
     }
 

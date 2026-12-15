@@ -23,22 +23,22 @@
 
 /*
  * @test
- * @summary Race-to-publish suppliers and collection views preserve reentrant results and failures
+ * @summary Lazy suppliers and collection views preserve results and failures on unchecked reentry
  * @enablePreview
  * @run junit PublishingReentry
  */
 
 import java.util.Lazy;
+import java.util.Lazy.Mode;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.function.Supplier;
 
-import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
 
-import static java.util.Lazy.Mode.RACE_TO_PUBLISH;
+import static java.util.Lazy.Mode.PUBLICATION;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
@@ -46,14 +46,19 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class PublishingReentry {
-    @Test
-    void uncheckedReentryThroughMapEntry() {
+    @ParameterizedTest
+    @EnumSource(value = Mode.class, names = {"NONE", "PUBLICATION", "EXECUTION"})
+    void uncheckedReentryThroughMapEntry(Mode mode) {
         class Cache {
             int calls;
-            final Map<String, String> map = Lazy.ofMap(RACE_TO_PUBLISH, Set.of("key"), this::compute);
+            final Map<String, String> map = Lazy.ofMap(mode, Set.of("key"), this::compute);
 
             String compute(String key) {
-                return ++calls == 1 ? map.entrySet().iterator().next().getValue() : key;
+                if (++calls == 1) {
+                    map.entrySet().iterator().next().getValue();
+                    return "outer";
+                }
+                return key;
             }
         }
         var cache = new Cache();
@@ -62,11 +67,12 @@ class PublishingReentry {
         assertEquals(2, cache.calls);
     }
 
-    @Test
-    void reentrantSetMembershipKeepsInnerDecision() {
+    @ParameterizedTest
+    @EnumSource(value = Mode.class, names = {"NONE", "PUBLICATION", "EXECUTION"})
+    void reentrantSetMembershipKeepsInnerDecision(Mode mode) {
         class Cache {
             int calls;
-            final Set<String> set = Lazy.ofSet(RACE_TO_PUBLISH, Set.of("key"), this::compute);
+            final Set<String> set = Lazy.ofSet(mode, Set.of("key"), this::compute);
 
             boolean compute(String key) {
                 if (++calls == 1) {
@@ -81,12 +87,13 @@ class PublishingReentry {
         assertEquals(2, cache.calls);
     }
 
-    @Test
-    void retryPropagatesOuterFailureAfterReentry() {
+    @ParameterizedTest
+    @EnumSource(value = Mode.class, names = {"NONE", "PUBLICATION", "EXECUTION"})
+    void retryPropagatesOuterFailureAfterReentry(Mode mode) {
         var failure = new IllegalStateException();
         class Cache {
             int calls;
-            final Supplier<String> supplier = Lazy.ofSupplier(RACE_TO_PUBLISH, this::compute);
+            final Supplier<String> supplier = Lazy.ofSupplier(mode, this::compute);
 
             String compute() {
                 if (++calls == 1) {
@@ -102,6 +109,28 @@ class PublishingReentry {
         assertEquals(2, cache.calls);
     }
 
+    @ParameterizedTest
+    @EnumSource(value = Mode.class, names = {"NONE", "PUBLICATION", "EXECUTION"})
+    void reentryThroughListViewKeepsFunctionForRemainingIndex(Mode mode) {
+        class Cache {
+            int calls;
+            final List<String> list = Lazy.ofList(mode, 2, this::compute);
+
+            String compute(int index) {
+                if (++calls == 1) {
+                    list.reversed().get(1);
+                    return "outer";
+                }
+                return "inner" + index;
+            }
+        }
+        var cache = new Cache();
+        assertEquals("inner0", cache.list.get(0));
+        assertEquals("inner1", cache.list.get(1));
+        assertEquals(List.of("inner0", "inner1"), cache.list);
+        assertEquals(3, cache.calls);
+    }
+
     private enum Traversal { NEXT, PREVIOUS, TRY_ADVANCE, FOR_EACH_REMAINING, SPLIT }
 
     @ParameterizedTest
@@ -110,7 +139,7 @@ class PublishingReentry {
         var failure = new IndexOutOfBoundsException("from computing function");
         class Cache {
             int calls;
-            final List<String> list = Lazy.ofList(RACE_TO_PUBLISH, 3, this::compute);
+            final List<String> list = Lazy.ofList(PUBLICATION, 3, this::compute);
 
             String compute(int index) {
                 assertEquals(1, index);

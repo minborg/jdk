@@ -34,7 +34,7 @@ import jdk.internal.vm.annotation.Stable;
 import java.util.function.Supplier;
 
 /**
- * A lazy supplier for {@link Lazy.Mode#AT_MOST_ONCE}.
+ * A lazy supplier for {@link Lazy.Mode#INITIALIZATION}.
  *
  * @param <T> type of the result
  * @implNote This implementation can be used early in the boot sequence as it does not

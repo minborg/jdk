@@ -2327,7 +2327,7 @@ public final class Locale implements Cloneable, Serializable {
     // Defer initializer lookup until a language tag is requested.
     private static final class LanguageTagCache {
         static final Lazy.FieldInitializer<Locale, String> INITIALIZER =
-                Lazy.ofField(Lazy.Mode.RACE_TO_PUBLISH, Locale.class, String.class, "languageTag",
+                Lazy.ofField(Lazy.Mode.PUBLICATION, Locale.class, String.class, "languageTag",
                         Locale::computeLanguageTag);
     }
 

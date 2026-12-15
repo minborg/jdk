@@ -48,8 +48,8 @@ import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
-import static java.util.Lazy.Mode.AT_MOST_ONCE;
-import static java.util.Lazy.Mode.RACE_TO_PUBLISH;
+import static java.util.Lazy.Mode.INITIALIZATION;
+import static java.util.Lazy.Mode.PUBLICATION;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
@@ -68,7 +68,7 @@ class TraversalRetries {
         var delivered = new ArrayList<String>();
         class Traversal {
             int calls;
-            final Iterator<String> it = Lazy.ofMap(RACE_TO_PUBLISH, keys, this::value).values().iterator();
+            final Iterator<String> it = Lazy.ofMap(PUBLICATION, keys, this::value).values().iterator();
 
             String value(String key) {
                 switch (++calls) {
@@ -98,7 +98,7 @@ class TraversalRetries {
         var seen = new ArrayList<Integer>();
         class Traversal {
             boolean first = true;
-            final List<Integer> list = Lazy.ofList(RACE_TO_PUBLISH, size, this::value);
+            final List<Integer> list = Lazy.ofList(PUBLICATION, size, this::value);
             final ListIterator<Integer> it = list.listIterator(backwards ? list.size() : 0);
 
             int step() { return backwards ? it.previous() : it.next(); }
@@ -129,7 +129,7 @@ class TraversalRetries {
         var failure = new IllegalArgumentException();
         class Traversal {
             int calls;
-            final List<Integer> list = Lazy.ofList(RACE_TO_PUBLISH, 1, this::value);
+            final List<Integer> list = Lazy.ofList(PUBLICATION, 1, this::value);
             final ListIterator<Integer> it = list.listIterator(backwards ? 1 : 0);
 
             int step() { return backwards ? it.previous() : it.next(); }
@@ -179,7 +179,7 @@ class TraversalRetries {
             boolean sizing;
             int nestedMemberships;
             final Spliterator<SplitKeys.Key> sp =
-                    Lazy.ofSet(RACE_TO_PUBLISH, keys.candidates, this::member).spliterator();
+                    Lazy.ofSet(PUBLICATION, keys.candidates, this::member).spliterator();
 
             boolean member(SplitKeys.Key key) {
                 if (!sizing) {
@@ -208,8 +208,8 @@ class TraversalRetries {
     }
 
     @ParameterizedTest
-    @CsvSource({"AT_MOST_ONCE, false", "AT_MOST_ONCE, true", "RACE_TO_PUBLISH, false",
-                "RACE_TO_PUBLISH, true", "SERIALIZED, false", "SERIALIZED, true"})
+    @CsvSource({"NONE, false", "NONE, true", "PUBLICATION, false", "PUBLICATION, true",
+                "EXECUTION, false", "EXECUTION, true", "INITIALIZATION, false", "INITIALIZATION, true"})
     void failedReentrantSplitAfterBindingPreservesPrefix(Lazy.Mode mode, boolean bulk) {
         var keys = new SplitKeys();
         var sp = Lazy.ofSet(mode, keys.candidates, _ -> true).spliterator();
@@ -272,7 +272,8 @@ class TraversalRetries {
     }
 
     @ParameterizedTest
-    @CsvSource({"RACE_TO_PUBLISH, true", "RACE_TO_PUBLISH, false", "SERIALIZED, true", "SERIALIZED, false"})
+    @CsvSource({"NONE, true", "NONE, false", "PUBLICATION, true", "PUBLICATION, false",
+                "EXECUTION, true", "EXECUTION, false"})
     void setIteratorRetriesCandidate(Lazy.Mode mode, boolean included) {
         var calls = new AtomicInteger();
         var failure = new IllegalStateException();
@@ -298,7 +299,7 @@ class TraversalRetries {
         var delivered = new ArrayList<String>();
         class Traversal {
             int calls;
-            final Iterator<String> it = Lazy.ofSet(RACE_TO_PUBLISH, Set.of("key"), this::member).iterator();
+            final Iterator<String> it = Lazy.ofSet(PUBLICATION, Set.of("key"), this::member).iterator();
 
             boolean member(String key) {
                 switch (++calls) {
@@ -330,7 +331,7 @@ class TraversalRetries {
         var delivered = new ArrayList<String>();
         class Traversal {
             int calls;
-            final Iterator<String> it = Lazy.ofSet(RACE_TO_PUBLISH, keys, this::member).iterator();
+            final Iterator<String> it = Lazy.ofSet(PUBLICATION, keys, this::member).iterator();
 
             boolean member(String key) {
                 if (++calls == 1) {
@@ -352,7 +353,7 @@ class TraversalRetries {
     }
 
     @ParameterizedTest
-    @EnumSource(value = Lazy.Mode.class, names = {"RACE_TO_PUBLISH", "SERIALIZED"})
+    @EnumSource(value = Lazy.Mode.class, names = {"NONE", "PUBLICATION", "EXECUTION"})
     void valuesIteratorRetriesEntry(Lazy.Mode mode) {
         var calls = new AtomicInteger();
         var failure = new ClassCastException();
@@ -381,7 +382,7 @@ class TraversalRetries {
         var delivered = new ArrayList<String>();
         class Traversal {
             int calls;
-            final Iterator<String> it = Lazy.ofMap(RACE_TO_PUBLISH, keys, this::value).values().iterator();
+            final Iterator<String> it = Lazy.ofMap(PUBLICATION, keys, this::value).values().iterator();
 
             String value(String key) {
                 if (++calls == 1) {
@@ -404,11 +405,11 @@ class TraversalRetries {
     void iteratorsObserveRecordedFailureOnRetry() {
         var calls = new AtomicInteger();
         var failure = new IllegalArgumentException();
-        var set = Lazy.ofSet(AT_MOST_ONCE, Set.of("key"), _ -> {
+        var set = Lazy.ofSet(INITIALIZATION, Set.of("key"), _ -> {
             calls.incrementAndGet();
             throw failure;
         });
-        var map = Lazy.ofMap(AT_MOST_ONCE, Set.of("key"), _ -> {
+        var map = Lazy.ofMap(INITIALIZATION, Set.of("key"), _ -> {
             calls.incrementAndGet();
             throw failure;
         });
@@ -428,7 +429,7 @@ class TraversalRetries {
     void setSpliteratorRetriesSizing(InitialOperation op) {
         var calls = new AtomicInteger();
         var failure = new IllegalStateException();
-        var set = Lazy.ofSet(RACE_TO_PUBLISH, Set.of("key"), _ -> {
+        var set = Lazy.ofSet(PUBLICATION, Set.of("key"), _ -> {
             if (calls.incrementAndGet() == 1) throw failure;
             return true;
         });
@@ -455,7 +456,7 @@ class TraversalRetries {
         class Traversal {
             int calls;
             long splitSize;
-            final Spliterator<String> sp = Lazy.ofSet(RACE_TO_PUBLISH, keys, this::member).spliterator();
+            final Spliterator<String> sp = Lazy.ofSet(PUBLICATION, keys, this::member).spliterator();
 
             boolean member(String key) {
                 switch (++calls) {
@@ -494,7 +495,7 @@ class TraversalRetries {
         var failure = new IllegalStateException();
         class Traversal {
             boolean first = true;
-            final Spliterator<String> sp = Lazy.ofSet(RACE_TO_PUBLISH, keys, this::member).spliterator();
+            final Spliterator<String> sp = Lazy.ofSet(PUBLICATION, keys, this::member).spliterator();
 
             boolean member(String key) {
                 if (first) {

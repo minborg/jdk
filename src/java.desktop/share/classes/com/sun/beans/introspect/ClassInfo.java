@@ -35,13 +35,13 @@ import com.sun.beans.util.Cache;
 
 public final class ClassInfo {
     private static final Lazy.FieldInitializer<ClassInfo, List<Method>> DISCOVER_METHODS =
-            Lazy.ofField(Lazy.Mode.RACE_TO_PUBLISH, ClassInfo.class, List.class, "methods",
+            Lazy.ofField(Lazy.Mode.PUBLICATION, ClassInfo.class, List.class, "methods",
                     info -> MethodInfo.get(info.type));
 
     // A hit bypasses the mutex. On a miss, recheck and publish under the
     // same mutex used for property and event-set discovery.
     private static final Lazy.FieldInitializer<ClassInfo, List<Method>> METHODS =
-            Lazy.ofField(Lazy.Mode.RACE_TO_PUBLISH, ClassInfo.class, List.class, "methods",
+            Lazy.ofField(Lazy.Mode.PUBLICATION, ClassInfo.class, List.class, "methods",
                     info -> {
                         synchronized (info.mutex) {
                             return DISCOVER_METHODS.get(info);

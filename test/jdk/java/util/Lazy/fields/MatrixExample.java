@@ -61,7 +61,7 @@ public class MatrixExample {
         private Cell[][] table;
 
         private static final Lazy.FieldInitializer<Matrix, Cell[][]> TABLE = Lazy.ofField(
-                Lazy.Mode.RACE_TO_PUBLISH, Matrix.class, Cell[][].class, "table",
+                Lazy.Mode.PUBLICATION, Matrix.class, Cell[][].class, "table",
                 _ -> new Cell[ROWS][]);
         private static final VarHandle ROW = MethodHandles.arrayElementVarHandle(Cell[][].class);
         private static final VarHandle CELL = MethodHandles.arrayElementVarHandle(Cell[].class);

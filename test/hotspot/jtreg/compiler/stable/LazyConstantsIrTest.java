@@ -23,7 +23,7 @@
 
 /*
  * @test
- * @summary Check lazy supplier and lazy collection constant folding
+ * @summary Check constant folding of lazy suppliers and collections and loads from caller-owned fields
  * @library /test/lib /
  * @enablePreview
  * @run driver ${test.main.class}
@@ -33,6 +33,7 @@ package compiler.stable;
 
 import compiler.lib.ir_framework.*;
 
+import java.lang.invoke.ReflectiveAccessOnly;
 import java.util.Lazy;
 import java.util.List;
 import java.util.Map;
@@ -56,19 +57,20 @@ public class LazyConstantsIrTest {
     static final int THE_VALUE = 42;
 
     static final Supplier<Integer> LAZY_SUPPLIER = Lazy.ofSupplier(() -> THE_VALUE);
-    static final List<Integer> LAZY_LIST = Lazy.ofList(Lazy.Mode.AT_MOST_ONCE, 1, _ -> THE_VALUE);
-    static final Set<Integer> LAZY_SET = Lazy.ofSet(Lazy.Mode.AT_MOST_ONCE, Set.of(THE_VALUE), _ -> true);
-    static final Map<Integer, Integer> LAZY_MAP = Lazy.ofMap(Lazy.Mode.AT_MOST_ONCE, Set.of(0), _ -> THE_VALUE);
+    static final List<Integer> LAZY_LIST = Lazy.ofList(Lazy.Mode.INITIALIZATION, 1, _ -> THE_VALUE);
+    static final Set<Integer> LAZY_SET = Lazy.ofSet(Lazy.Mode.INITIALIZATION, Set.of(THE_VALUE), _ -> true);
+    static final Map<Integer, Integer> LAZY_MAP = Lazy.ofMap(Lazy.Mode.INITIALIZATION, Set.of(0), _ -> THE_VALUE);
+    static final Supplier<Integer> PLAIN_SUPPLIER = Lazy.ofSupplier(Lazy.Mode.NONE, () -> THE_VALUE);
+    static final List<Integer> PUBLISHING_LIST = Lazy.ofList(Lazy.Mode.PUBLICATION, 1, _ -> THE_VALUE);
 
-
-    // For all tests:
+    // For suppliers and collections:
     //  * Access should be folded.
     //  * No barriers expected for a folded access (as opposed to a non-folded).
 
     // Lazy supplier
 
     @Test
-    @IR(failOn = { IRNode.LOAD, IRNode.MEMBAR })
+    @IR(failOn = { IRNode.LOAD, IRNode.MEMBAR, IRNode.CALL })
     static int foldLazySupplierGet() {
         return LAZY_SUPPLIER.get();
     }
@@ -76,7 +78,7 @@ public class LazyConstantsIrTest {
     // Lazy list
 
     @Test
-    @IR(failOn = { IRNode.LOAD, IRNode.MEMBAR})
+    @IR(failOn = { IRNode.LOAD, IRNode.MEMBAR, IRNode.CALL })
     static int foldLazyListGet() {
         return LAZY_LIST.get(0);
     }
@@ -90,7 +92,7 @@ public class LazyConstantsIrTest {
     // Lazy map
 
     @Test
-    @IR(failOn = { IRNode.LOAD, IRNode.MEMBAR})
+    @IR(failOn = { IRNode.LOAD, IRNode.MEMBAR, IRNode.CALL })
     static int foldLazyMapGet() {
         return LAZY_MAP.get(0);
     }
@@ -110,7 +112,7 @@ public class LazyConstantsIrTest {
     // Lazy set
 
     @Test
-    @IR(failOn = { IRNode.LOAD, IRNode.MEMBAR})
+    @IR(failOn = { IRNode.LOAD, IRNode.MEMBAR, IRNode.CALL })
     static boolean foldLazySetContains() {
         return LAZY_SET.contains(THE_VALUE);
     }
@@ -127,4 +129,48 @@ public class LazyConstantsIrTest {
         return LAZY_SET.size();
     }
 
+    @Test
+    @IR(failOn = { IRNode.LOAD, IRNode.MEMBAR, IRNode.CALL })
+    static int foldPlainSupplierGet() {
+        return PLAIN_SUPPLIER.get();
+    }
+
+    @Test
+    @IR(failOn = { IRNode.LOAD, IRNode.MEMBAR, IRNode.CALL })
+    static int foldPublishingListGet() {
+        return PUBLISHING_LIST.get(0);
+    }
+
+    // A constant receiver and initializer still require a load of the installed field.
+    static final class Holder {
+        @ReflectiveAccessOnly private Object plainValue;
+        @ReflectiveAccessOnly private Object publishedValue;
+        @ReflectiveAccessOnly private int executedValue;
+    }
+
+    static final Holder HOLDER = new Holder();
+    static final Lazy.FieldInitializer<Holder, Object> PLAIN =
+            Lazy.ofField(Lazy.Mode.NONE, Holder.class, Object.class, "plainValue", _ -> new Object());
+    static final Lazy.FieldInitializer<Holder, Object> PUBLISHED =
+            Lazy.ofField(Lazy.Mode.PUBLICATION, Holder.class, Object.class, "publishedValue", _ -> new Object());
+    static final Lazy.FieldInitializer<Holder, Integer> EXECUTED =
+            Lazy.ofField(Lazy.Mode.EXECUTION, Holder.class, int.class, "executedValue", _ -> THE_VALUE);
+
+    @Test
+    @IR(counts = { IRNode.LOAD_OF_FIELD, "plainValue", "> 0" })
+    static Object readPlainField() {
+        return PLAIN.get(HOLDER);
+    }
+
+    @Test
+    @IR(counts = { IRNode.LOAD_OF_FIELD, "publishedValue", "> 0" })
+    static Object readPublishedField() {
+        return PUBLISHED.get(HOLDER);
+    }
+
+    @Test
+    @IR(counts = { IRNode.LOAD_OF_FIELD, "executedValue", "> 0" })
+    static int readExecutedField() {
+        return EXECUTED.get(HOLDER);
+    }
 }

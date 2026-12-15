@@ -44,7 +44,7 @@ final class DemoMapTest {
 
     // NEW:
     static final Map<String, OrderController> ORDERS
-            = Lazy.ofMap(Lazy.Mode.AT_MOST_ONCE,
+            = Lazy.ofMap(Lazy.Mode.INITIALIZATION,
                     Set.of("Customers", "Internal", "Testing"),
                     _ -> new OrderController()
     );
@@ -66,7 +66,7 @@ final class DemoMapTest {
         t.join();
     }
 
-    private static final Map<Integer, String> SERVER_ERROR_PAGES = Lazy.ofMap(Lazy.Mode.AT_MOST_ONCE,
+    private static final Map<Integer, String> SERVER_ERROR_PAGES = Lazy.ofMap(Lazy.Mode.INITIALIZATION,
             Set.of(500, 501, 502, 503, 504, 505, 506, 507, 508, 510, 511),
             e -> {
                 try {

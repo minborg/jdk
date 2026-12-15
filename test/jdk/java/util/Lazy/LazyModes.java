@@ -115,19 +115,20 @@ class LazyModes {
         assertEquals(2, calls.get());
     }
 
-    @Test
-    void serializedMapInvokesKeyFunction() {
+    @ParameterizedTest
+    @EnumSource(Mode.class)
+    void mapInvokesKeyFunction(Mode mode) {
         class Computer implements Function<String, String>, IntFunction<String> {
             @Override public String apply(String key) { return key; }
             @Override public String apply(int index) { throw new AssertionError(index); }
         }
         var stored = "key";
-        var map = Lazy.ofMap(Set.of(stored), new Computer());
+        var map = Lazy.ofMap(mode, Set.of(stored), new Computer());
         assertSame(stored, map.get(new String(stored)));
     }
 
     @ParameterizedTest
-    @EnumSource(value = Mode.class, names = {"RACE_TO_PUBLISH", "SERIALIZED"})
+    @EnumSource(value = Mode.class, names = {"NONE", "PUBLICATION", "EXECUTION"})
     void retriesOnlyTheFailedKey(Mode mode) {
         enum Key { FIRST, MIDDLE, LAST }
         var calls = new int[Key.values().length];
@@ -152,7 +153,7 @@ class LazyModes {
     void atMostOnceRecordsFailure() {
         var calls = new AtomicInteger();
         var failure = new IllegalStateException();
-        var supplier = Lazy.ofSupplier(Mode.AT_MOST_ONCE, () -> {
+        var supplier = Lazy.ofSupplier(Mode.INITIALIZATION, () -> {
             calls.incrementAndGet();
             throw failure;
         });
@@ -185,7 +186,7 @@ class LazyModes {
         class Cache {
             int calls;
             IllegalStateException reentry;
-            final Supplier<Boolean> access = factory.access(Mode.AT_MOST_ONCE, this::compute);
+            final Supplier<Boolean> access = factory.access(Mode.INITIALIZATION, this::compute);
 
             boolean compute() {
                 if (++calls == 1) {
@@ -209,51 +210,67 @@ class LazyModes {
 
     @ParameterizedTest
     @EnumSource(Factory.class)
-    void serializedReentryCanRetry(Factory factory) {
+    void executionCanRetryNestedFailure(Factory factory) {
+        var failure = new IllegalArgumentException();
         class Cache {
             int calls;
-            final Supplier<Boolean> access = factory.access(Mode.SERIALIZED, this::compute);
+            final Supplier<Boolean> access = factory.access(Mode.EXECUTION, this::compute);
 
             boolean compute() {
-                return ++calls == 1 ? access.get() : true;
+                return switch (++calls) {
+                    case 1 -> {
+                        assertSame(failure, assertThrows(IllegalArgumentException.class, access::get));
+                        assertTrue(access.get());
+                        yield false; // The successful nested retry already installed true.
+                    }
+                    case 2 -> throw failure;
+                    default -> true;
+                };
             }
         }
         var cache = new Cache();
-        assertThrows(IllegalStateException.class, cache.access::get);
-        assertEquals(1, cache.calls);
         assertTrue(cache.access.get());
         assertTrue(cache.access.get());
-        assertEquals(2, cache.calls);
+        assertEquals(3, cache.calls);
     }
 
     @ParameterizedTest
     @EnumSource(Factory.class)
-    void serializedCompetitorRetriesAfterFailure(Factory factory) throws Exception {
+    void executionCompetitorWaitsAfterNestedFailure(Factory factory) throws Exception {
         long timeout = Utils.adjustTimeout(10_000);
-        var entered = new CompletableFuture<Void>();
+        var nestedFailed = new CompletableFuture<Void>();
         var release = new CompletableFuture<Void>();
         var competing = new CompletableFuture<Void>();
         var calls = new AtomicInteger();
         var failure = new IllegalArgumentException();
-        var access = factory.access(Mode.SERIALIZED, () -> {
-            if (calls.incrementAndGet() == 1) {
-                entered.complete(null);
-                release.join();
-                throw failure;
+        class Cache {
+            final Supplier<Boolean> access = factory.access(Mode.EXECUTION, this::compute);
+
+            boolean compute() {
+                return switch (calls.incrementAndGet()) {
+                    case 1 -> {
+                        assertSame(failure, assertThrows(IllegalArgumentException.class, access::get));
+                        nestedFailed.complete(null);
+                        release.join();
+                        throw failure;
+                    }
+                    case 2 -> throw failure;
+                    default -> true;
+                };
             }
-            return true;
-        });
+        }
+        var access = new Cache().access;
         try (var pool = Executors.newFixedThreadPool(2)) {
             var first = pool.submit(access::get);
             try {
-                entered.get(timeout, MILLISECONDS);
+                nestedFailed.get(timeout, MILLISECONDS);
                 var second = pool.submit(() -> {
                     competing.complete(null);
                     return access.get();
                 });
                 competing.get(timeout, MILLISECONDS);
                 assertThrows(TimeoutException.class, () -> second.get(Utils.adjustTimeout(100), MILLISECONDS));
-                assertEquals(1, calls.get());
+                assertEquals(2, calls.get());
                 release.complete(null);
                 assertTrue(second.get(timeout, MILLISECONDS));
                 assertSame(failure, assertThrows(ExecutionException.class,
@@ -263,14 +280,15 @@ class LazyModes {
             }
         }
         assertTrue(access.get());
-        assertEquals(2, calls.get());
+        assertEquals(3, calls.get());
     }
 
-    @Test
-    void uncheckedReentryWithRetry() {
+    @ParameterizedTest
+    @EnumSource(value = Mode.class, names = {"NONE", "PUBLICATION", "EXECUTION"})
+    void uncheckedReentryKeepsInstalledValue(Mode mode) {
         class Cache {
             int calls;
-            final Supplier<String> supplier = Lazy.ofSupplier(Mode.RACE_TO_PUBLISH, this::compute);
+            final Supplier<String> supplier = Lazy.ofSupplier(mode, this::compute);
 
             String compute() {
                 if (++calls == 1) {

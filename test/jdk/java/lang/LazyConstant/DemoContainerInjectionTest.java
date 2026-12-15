@@ -92,7 +92,7 @@ final class DemoContainerInjectionTest {
         }
 
         static Container of(Set<Class<?>> components, Function<Class<?>, ?> mapper) {
-            return new ComputedContainer(Lazy.ofMap(Lazy.Mode.AT_MOST_ONCE, components, mapper));
+            return new ComputedContainer(Lazy.ofMap(Lazy.Mode.INITIALIZATION, components, mapper));
         }
 
     }
@@ -106,7 +106,7 @@ final class DemoContainerInjectionTest {
         }
 
         static Container of(Map<Class<?>, Supplier<?>> components) {
-            var map = Lazy.ofMap(Lazy.Mode.AT_MOST_ONCE, components.keySet(), t -> components.get(t).get());
+            var map = Lazy.ofMap(Lazy.Mode.INITIALIZATION, components.keySet(), t -> components.get(t).get());
             return new ProviderContainer(map);
         }
 

@@ -36,8 +36,8 @@ import java.util.concurrent.atomic.AtomicReference;
 
 import org.junit.jupiter.api.Test;
 
-import static java.util.Lazy.Mode.RACE_TO_PUBLISH;
-import static java.util.Lazy.Mode.SERIALIZED;
+import static java.util.Lazy.Mode.PUBLICATION;
+import static java.util.Lazy.Mode.EXECUTION;
 import static org.junit.jupiter.api.Assertions.*;
 
 public class AccessorComposition {
@@ -56,9 +56,9 @@ public class AccessorComposition {
     private static final class LocalStorage extends Storage { }
 
     private static final FieldInitializer<Cache, LocalStorage> STORAGE =
-            Lazy.ofField(RACE_TO_PUBLISH, Cache.class, LocalStorage.class, "storage", cache -> new LocalStorage());
+            Lazy.ofField(PUBLICATION, Cache.class, LocalStorage.class, "storage", cache -> new LocalStorage());
     private static final FieldInitializer<Storage, Integer> COUNT =
-            Lazy.ofField(SERIALIZED, Storage.class, int.class, "count", storage -> 42);
+            Lazy.ofField(EXECUTION, Storage.class, int.class, "count", storage -> 42);
 
     @Test
     void acceptsReceiverSupertypeAndExposesIntegerAsNumber() {
@@ -87,7 +87,7 @@ public class AccessorComposition {
     void firstStageFailureSkipsSecondStage() {
         var failure = new IllegalStateException();
         FieldInitializer<Cache, LocalStorage> first =
-                Lazy.ofField(SERIALIZED, Cache.class, LocalStorage.class, "storage", _ -> { throw failure; });
+                Lazy.ofField(EXECUTION, Cache.class, LocalStorage.class, "storage", _ -> { throw failure; });
         var composed = first.andThen(storage -> fail("Second stage must not run"));
         assertSame(failure, assertThrows(IllegalStateException.class, () -> composed.get(new Cache())));
     }
@@ -98,7 +98,7 @@ public class AccessorComposition {
         var attempts = new AtomicInteger();
         var firstStorage = new AtomicReference<Storage>();
         var failure = new IllegalStateException();
-        var next = Lazy.ofField(RACE_TO_PUBLISH, Storage.class, String.class, "text", storage -> {
+        var next = Lazy.ofField(PUBLICATION, Storage.class, String.class, "text", storage -> {
             if (attempts.getAndIncrement() == 0) {
                 firstStorage.set(storage);
                 throw failure;

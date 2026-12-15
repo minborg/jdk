@@ -663,7 +663,7 @@ public abstract class Charset
     // Charset instances are created during bootstrap, before initializer lookup is needed.
     private static final class AliasSetHolder {
         static final Lazy.FieldInitializer<Charset, Set<String>> INITIALIZER =
-                Lazy.ofField(Lazy.Mode.RACE_TO_PUBLISH, Charset.class, Set.class, "aliasSet",
+                Lazy.ofField(Lazy.Mode.PUBLICATION, Charset.class, Set.class, "aliasSet",
                         charset -> Set.of(charset.aliases));
     }
 

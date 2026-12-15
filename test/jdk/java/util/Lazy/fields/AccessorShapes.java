@@ -35,7 +35,7 @@ import java.util.function.Function;
 
 import org.junit.jupiter.api.Test;
 
-import static java.util.Lazy.Mode.RACE_TO_PUBLISH;
+import static java.util.Lazy.Mode.PUBLICATION;
 import static org.junit.jupiter.api.Assertions.*;
 
 public class AccessorShapes {
@@ -60,8 +60,8 @@ public class AccessorShapes {
     @Test
     void instanceFactoryUsesReceiverAndSharesStorage() {
         Function<Fields, String> computingFunction = Fields::compute;
-        var initializer = Lazy.ofField(RACE_TO_PUBLISH, Fields.class, String.class, "value", computingFunction);
-        var other = Lazy.ofField(RACE_TO_PUBLISH,
+        var initializer = Lazy.ofField(PUBLICATION, Fields.class, String.class, "value", computingFunction);
+        var other = Lazy.ofField(PUBLICATION,
                 Fields.class, String.class, "value", receiver -> fail("Already installed"));
 
         Fields first = new Fields("first");
@@ -72,7 +72,7 @@ public class AccessorShapes {
 
     @Test
     void instanceArrayFieldInstallsArrayReference() {
-        var initializer = Lazy.ofField(RACE_TO_PUBLISH, Fields.class, int[].class, "array", receiver -> new int[2]);
+        var initializer = Lazy.ofField(PUBLICATION, Fields.class, int[].class, "array", receiver -> new int[2]);
         var receiver = new Fields("unused");
 
         int[] array = initializer.get(receiver);

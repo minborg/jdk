@@ -49,7 +49,7 @@ import jdk.test.lib.Utils;
 import org.junit.jupiter.api.Test;
 import support.ProtectedHolder;
 
-import static java.util.Lazy.Mode.RACE_TO_PUBLISH;
+import static java.util.Lazy.Mode.PUBLICATION;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertSame;
@@ -73,12 +73,12 @@ public class ReferenceFieldInitializer {
 
     static class Child extends ProtectedHolder {
         static final FieldInitializer<ProtectedHolder, String> TEXT =
-                Lazy.ofField(RACE_TO_PUBLISH, ProtectedHolder.class, String.class, "text", COMPUTE_TEXT);
+                Lazy.ofField(PUBLICATION, ProtectedHolder.class, String.class, "text", COMPUTE_TEXT);
 
         @SuppressWarnings("unchecked")
         static FieldInitializer<ProtectedHolder, String> reflectiveInitializer() throws ReflectiveOperationException {
             return (FieldInitializer<ProtectedHolder, String>) fieldFactory().invoke(null,
-                    RACE_TO_PUBLISH, ProtectedHolder.class, String.class, "text", COMPUTE_TEXT);
+                    PUBLICATION, ProtectedHolder.class, String.class, "text", COMPUTE_TEXT);
         }
 
         static MethodHandle factoryHandle() throws ReflectiveOperationException {
@@ -94,7 +94,7 @@ public class ReferenceFieldInitializer {
     @SuppressWarnings("unchecked")
     private static FieldInitializer<ProtectedHolder, String> invokeFactory(MethodHandle handle) throws Throwable {
         return (FieldInitializer<ProtectedHolder, String>) handle.invokeExact(
-                RACE_TO_PUBLISH, ProtectedHolder.class, String.class, "text", COMPUTE_TEXT);
+                PUBLICATION, ProtectedHolder.class, String.class, "text", COMPUTE_TEXT);
     }
 
     private static void checkProtectedReceiver(FieldInitializer<ProtectedHolder, String> initializer) {
@@ -112,9 +112,9 @@ public class ReferenceFieldInitializer {
         checkProtectedReceiver(Child.reflectiveInitializer());
         var factory = fieldFactory();
         var denied = assertThrows(InvocationTargetException.class, () -> factory.invoke(null,
-                RACE_TO_PUBLISH, ProtectedHolder.class, String.class, "text", COMPUTE_TEXT));
+                PUBLICATION, ProtectedHolder.class, String.class, "text", COMPUTE_TEXT));
         assertInstanceOf(IllegalArgumentException.class, denied.getCause());
-        assertThrows(IllegalArgumentException.class, () -> factory.invoke(null, RACE_TO_PUBLISH));
+        assertThrows(IllegalArgumentException.class, () -> factory.invoke(null, PUBLICATION));
     }
 
     @Test
@@ -129,7 +129,7 @@ public class ReferenceFieldInitializer {
     @SuppressWarnings({"rawtypes", "unchecked"}) // Exercise calls across erased type boundaries.
     void checkReceiverOnEveryAccess() {
         var calls = new AtomicInteger();
-        FieldInitializer raw = Lazy.ofField(RACE_TO_PUBLISH,
+        FieldInitializer raw = Lazy.ofField(PUBLICATION,
                 Holder.class, String.class, "text", holder -> {
                     calls.incrementAndGet();
                     return "value";
@@ -147,7 +147,7 @@ public class ReferenceFieldInitializer {
     @Test
     void failedOrInvalidCandidateLeavesFieldAvailableForRetry() {
         var candidate = new AtomicReference<>();
-        var initializer = Lazy.ofField(RACE_TO_PUBLISH,
+        var initializer = Lazy.ofField(PUBLICATION,
                 Holder.class, Object.class, "text", holder -> {
                     var value = candidate.get();
                     if (value instanceof RuntimeException ex) {
@@ -173,7 +173,7 @@ public class ReferenceFieldInitializer {
     void concurrentCandidatesReturnTheSamePublishedArray() throws Exception {
         var computing = new CountDownLatch(2);
         var candidates = new AtomicInteger();
-        var initializer = Lazy.ofField(RACE_TO_PUBLISH,
+        var initializer = Lazy.ofField(PUBLICATION,
                 Holder.class, int[].class, "payload", holder -> {
                     rendezvous(computing);
                     return new int[] { candidates.incrementAndGet() };
@@ -190,11 +190,11 @@ public class ReferenceFieldInitializer {
     @Test
     void independentInitializersPublishOneValueClassCandidate() throws Exception {
         var computing = new CountDownLatch(2);
-        var first = Lazy.ofField(RACE_TO_PUBLISH, Holder.class, Tag.class, "tag", holder -> {
+        var first = Lazy.ofField(PUBLICATION, Holder.class, Tag.class, "tag", holder -> {
             rendezvous(computing);
             return new Tag(1);
         });
-        var second = Lazy.ofField(RACE_TO_PUBLISH, Holder.class, Tag.class, "tag", holder -> {
+        var second = Lazy.ofField(PUBLICATION, Holder.class, Tag.class, "tag", holder -> {
             rendezvous(computing);
             return new Tag(2);
         });

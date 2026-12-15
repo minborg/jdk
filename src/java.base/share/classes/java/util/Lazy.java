@@ -74,14 +74,16 @@ import jdk.internal.util.lazy.LazyFieldInitializerImpl;
  *
  * <h2 id="policies">Computation modes</h2>
  * Each supplier or collection factory has an overload that accepts a computation
- * {@linkplain Mode mode}. Once a result is installed, all normally returning accesses
- * requiring that result use its installed value.
+ * {@linkplain Mode mode}. The convenience overload uses {@link Mode#INITIALIZATION}.
+ * Once a result is installed, all normally returning accesses requiring that
+ * result use its installed value.
  * <p>
- * {@link #ofField(Mode, Class, Class, String, Function) ofField} takes either
- * {@link Mode#RACE_TO_PUBLISH} or {@link Mode#SERIALIZED} and returns a
- * {@link FieldInitializer} that stores a separate result in each receiver's field.
- * <p>
- * The following table compares the computation modes:
+ * The modes offer progressively stronger guarantees for each result.
+ * {@link Mode#NONE} provides caching for single-threaded use.
+ * {@link Mode#PUBLICATION} adds atomic installation and safe publication across
+ * threads. {@link Mode#EXECUTION} also limits computation in that mode to one
+ * thread at a time per result. {@link Mode#INITIALIZATION} additionally detects
+ * recursive access and makes failure terminal, so the function is invoked at most once.
  * <table class="striped">
  * <caption>Mode behavior for a single cached result</caption>
  * <thead>
@@ -92,46 +94,62 @@ import jdk.internal.util.lazy.LazyFieldInitializerImpl;
  *     <th scope="col"><a href="#fields">Supported by {@code ofField}</a></th></tr>
  * </thead>
  * <tbody>
- * <tr><th scope="row">{@link Mode#RACE_TO_PUBLISH RACE_TO_PUBLISH}</th>
+ * <tr><th scope="row">{@link Mode#NONE NONE}</th>
+ *     <td>Single-threaded access with plain reads and writes</td>
+ *     <td>Propagated. Another access may retry while the result is uninitialized.</td>
+ *     <td>Unchecked</td>
+ *     <td>Yes</td></tr>
+ * <tr><th scope="row">{@link Mode#PUBLICATION PUBLICATION}</th>
  *     <td>Calls may overlap. The first installed value wins.</td>
  *     <td>Propagated. Another access may retry while the result is uninitialized.</td>
  *     <td>Unchecked</td>
  *     <td>Yes</td></tr>
- * <tr><th scope="row">{@link Mode#SERIALIZED SERIALIZED}</th>
- *     <td>One serialized call at a time</td>
+ * <tr><th scope="row">{@link Mode#EXECUTION EXECUTION}</th>
+ *     <td>One computing thread at a time</td>
  *     <td>Propagated. Another access may retry while the result is uninitialized.</td>
- *     <td>Throws {@link IllegalStateException}</td>
+ *     <td>Unchecked</td>
  *     <td>Yes</td></tr>
- * <tr><th scope="row">{@link Mode#AT_MOST_ONCE AT_MOST_ONCE}</th>
+ * <tr><th scope="row">{@link Mode#INITIALIZATION INITIALIZATION}</th>
  *     <td>At most one call</td>
  *     <td>Recorded. Access throws {@link NoSuchElementException}.</td>
  *     <td>Throws {@link IllegalStateException}</td>
  *     <td>No</td></tr>
  * </tbody>
  * </table>
- * <p>
- * Here are the details of the various modes:
  * <ul>
- * <li>With {@link Mode#RACE_TO_PUBLISH}, computations for the same result
+ * <li>With {@link Mode#NONE}, accesses use plain reads and writes of the cached
+ *     result. If a nested computation installs a value, a normally returning
+ *     outer access uses that value.</li>
+ * <li>With {@link Mode#PUBLICATION}, computations for the same result
  *     may overlap. Installation is atomic, and the first value installed wins.
  *     The computing function must tolerate repeated and concurrent execution
  *     and discarded candidates.
  *     A failed computation leaves the result available for retry unless another
  *     computation has installed a value.</li>
- * <li>With {@link Mode#SERIALIZED}, serialized computations for a given result
- *     run one at a time. After a failure, a waiting or later access may retry.</li>
- * <li>With {@link Mode#AT_MOST_ONCE}, the computing function is invoked
+ * <li>With {@link Mode#EXECUTION}, the computing thread may recursively access
+ *     the same result. Other threads using this mode wait to compute it.
+ *     After a failure, a waiting or later access may retry while the result
+ *     remains uninitialized.</li>
+ * <li>With {@link Mode#INITIALIZATION}, the computing function is invoked
  *     at most once per result. Competing accesses wait for that computation and
  *     observe its installed value or recorded failure.</li>
  * </ul>
  *
  * <h2 id="thread-safety">Thread safety and memory effects</h2>
- * The computing function runs on the thread accessing the result. In every
- * mode, computations for different collection inputs or different field receivers
- * may proceed concurrently. The computing function must support such calls.
+ * The computing function runs on the thread accessing the result.
+ * With {@link Mode#NONE}, the caller must confine access to a supplier, or to
+ * a collection and all its views, to a single thread. For a field, this
+ * requirement applies to all accesses to that field on the same receiver,
+ * including accesses through other initializers. Thread ownership is unchecked,
+ * and this mode provides no cross-thread publication guarantee.
  * <p>
- * An installed value or recorded failure is published with release effects
- * and observed with acquire effects.
+ * In the other modes, computations for different collection inputs may proceed
+ * concurrently. In every mode a field initializer can be used concurrently
+ * on distinct receivers. The computing function must support such calls.
+ * <p>
+ * In {@link Mode#PUBLICATION}, {@link Mode#EXECUTION}, and
+ * {@link Mode#INITIALIZATION}, an installed value or recorded failure is
+ * published with release effects and observed with acquire effects.
  * Actions in the publishing thread before it installs the outcome
  * {@linkplain java.util.concurrent##MemoryVisibility happen-before} actions in
  * another thread following an access that observes that outcome. This includes
@@ -143,7 +161,7 @@ import jdk.internal.util.lazy.LazyFieldInitializerImpl;
  * <p>
  * The lazy computation machinery does not cancel computation, clear interruption
  * status, or throw {@link InterruptedException}. The computing function may itself
- * respond to interruption. With {@code AT_MOST_ONCE} or {@code SERIALIZED}, an indefinitely blocked
+ * respond to interruption. With {@code INITIALIZATION} or {@code EXECUTION}, an indefinitely blocked
  * computation can indefinitely block competing accesses requiring the same result.
  * No timeout or cancellation operation is provided.
  *
@@ -154,15 +172,16 @@ import jdk.internal.util.lazy.LazyFieldInitializerImpl;
  * represent a logical {@code null}. Both {@code true} and {@code false} are valid
  * cached set-membership decisions.
  * <p>
- * With {@link Mode#AT_MOST_ONCE}, the access whose computation fails
+ * With {@link Mode#INITIALIZATION}, the access whose computation fails
  * records the failure and throws {@link NoSuchElementException} with the original
  * throwable as its cause. Every other access observing that failure throws
  * {@code NoSuchElementException} with no cause and a message containing the
  * original throwable's class name.
  * <p>
- * With {@link Mode#RACE_TO_PUBLISH} or {@link Mode#SERIALIZED}, a throwable from the computing
- * function propagates unchanged, and a {@code null} result throws
- * {@code NullPointerException} directly. The failure is not cached. The failing
+ * With {@link Mode#NONE}, {@link Mode#PUBLICATION}, or {@link Mode#EXECUTION},
+ * a throwable from the computing function propagates unchanged, and a
+ * {@code null} result throws {@code NullPointerException} directly.
+ * The failure is not cached. The failing
  * access still fails if another computation installs a value for the same result.
  * A normally returning access uses the installed value for that result. A field
  * initializer checks that value against its result type even if another initializer
@@ -178,15 +197,18 @@ import jdk.internal.util.lazy.LazyFieldInitializerImpl;
  * so it can be cached in any mode.
  *
  * <h2 id="recursion">Recursive access</h2>
- * An {@link Mode#AT_MOST_ONCE} or {@link Mode#SERIALIZED} access to an uninitialized
- * result throws {@link IllegalStateException} if the same thread is already
- * computing that result in the same mode. For example, a list element may depend on
+ * In {@link Mode#INITIALIZATION}, accessing an uninitialized result throws
+ * {@link IllegalStateException} if the same thread is already computing that
+ * result. For example, a list element may depend on
  * another element, but accessing the original element again, even through a view,
  * throws the exception. The computing function can catch the exception and return
- * a value. If it escapes, {@code AT_MOST_ONCE} records the failure and
- * {@code SERIALIZED} propagates the exception and permits a retry.
- * With {@link Mode#RACE_TO_PUBLISH}, recursive access is unchecked and may
- * recurse without bound.
+ * a value. If it escapes, the failure is recorded.
+ * <p>
+ * With {@link Mode#NONE}, {@link Mode#PUBLICATION}, or {@link Mode#EXECUTION},
+ * recursive access is unchecked and may recurse without bound. If a nested
+ * computation installs a value, a normally returning outer access uses that
+ * value. If the outer computation subsequently fails, its failure propagates
+ * and the installed value remains available.
  *
  * <h2 id="dependencies">Dependencies</h2>
  * A computing function can depend on other lazy suppliers or collections, or return
@@ -205,20 +227,26 @@ import jdk.internal.util.lazy.LazyFieldInitializerImpl;
  * Initializers that select the same field declaration share its installed value
  * on each receiver, including when they select an inherited field through different
  * receiver types. Each initializer checks that value against its own result type.
- * In {@link Mode#SERIALIZED} mode, computing threads synchronize on the receiver,
- * even when initializing different fields. A {@link Mode#RACE_TO_PUBLISH} initializer
+ * In {@link Mode#EXECUTION} mode, computing threads synchronize on the receiver,
+ * even when initializing different fields. A {@link Mode#PUBLICATION} initializer
  * can race with a serialized initializer to install a value in the same field.
- * A serialized access that observes an installed value
- * checks its type and returns it without computing. On a miss, recursive access
- * is detected if the same thread is already computing that field on that receiver
- * through a serialized initializer.
+ * A serialized access that observes an installed value checks its type and
+ * returns it without computing. The receiver's monitor is reentrant, so the
+ * computing thread can initialize the same field through the same initializer
+ * or another initializer.
  *
  * <h2 id="performance">Performance</h2>
- * A JVM implementation may fold a read of an installed value when it can
- * establish that the receiver and location are stable, for example when a
- * {@code static final} field refers to a lazy supplier or to the object holding
- * a managed field. Such optimizations preserve the
+ * Only results cached by a lazy supplier, list, set, or map are eligible for
+ * constant folding on account of their lazy initialization. For example, a JVM
+ * implementation may fold a read from a {@code static final} lazy list at a
+ * constant index once the element is installed. Such optimizations preserve the
  * {@linkplain ##thread-safety memory effects} of the access.
+ * <p>
+ * An initializer returned by {@link #ofField(Mode, Class, Class, String, Function)
+ * ofField} reads the caller-owned field as an ordinary non-final field with the
+ * access semantics of its mode, even when a {@code static final} field holds
+ * the receiver. Clients that want to benefit from constant folding for caller owned
+ * fields can use {@linkplain VarHandle#getStableAcquire(Object...)} directly.
  *
  * <h2 id="miscellaneous">Miscellaneous</h2>
  * Each factory method in this class throws {@link NullPointerException} if any
@@ -257,19 +285,27 @@ public final class Lazy {
     public enum Mode {
 
         /**
+         * Cache the result using plain reads and writes for
+         * {@linkplain Lazy##thread-safety single-threaded use}.
+         * A failed computation propagates its exception and may be retried.
+         * Recursive access is unchecked.
+         */
+        NONE,
+
+        /**
          * Allow computations to race to install a value. Successful accesses
          * use the first value installed. A failed computation propagates its
          * exception and may be retried. Recursive access is unchecked.
          */
-        RACE_TO_PUBLISH,
+        PUBLICATION,
 
         /**
-         * Allow one serialized computation at a time per result. A failed
-         * computation propagates its exception and may be retried. Recursive
-         * serialized access to a result still being initialized by the same
-         * thread throws {@link IllegalStateException}.
+         * Allow one thread at a time to compute a given result in this mode.
+         * Recursive access by the computing thread is unchecked. A failed
+         * computation propagates its exception and may be retried while the
+         * result remains uninitialized.
          */
-        SERIALIZED,
+        EXECUTION,
 
         /**
          * For suppliers and collections, invoke the computing function at most
@@ -277,21 +313,21 @@ public final class Lazy {
          * access to the same result by the computing thread throws
          * {@link IllegalStateException}.
          */
-        AT_MOST_ONCE
+        INITIALIZATION
 
     }
 
     /**
-     * {@return a new lazy supplier using {@link Mode#AT_MOST_ONCE}}
+     * {@return a new lazy supplier using {@link Mode#INITIALIZATION}}
      * Equivalent to {@link #ofSupplier(Mode, Supplier)
-     * ofSupplier(Mode.AT_MOST_ONCE, computingFunction)}.
+     * ofSupplier(Mode.INITIALIZATION, computingFunction)}.
      *
      * @param computingFunction the function computing a non-null result
      * @param <T> the result type
      * @since 29
      */
     public static <T> Supplier<T> ofSupplier(Supplier<? extends T> computingFunction) {
-        return ofSupplier(Mode.AT_MOST_ONCE, computingFunction);
+        return ofSupplier(Mode.INITIALIZATION, computingFunction);
     }
 
     /**
@@ -302,7 +338,7 @@ public final class Lazy {
      * method returns the installed result, computing it if necessary.
      * This method returns a new supplier even if {@code computingFunction} is itself
      * a supplier returned by an earlier invocation of a factory in this class.
-     * With {@link Mode#AT_MOST_ONCE} or {@link Mode#SERIALIZED}, computation is coordinated
+     * With {@link Mode#INITIALIZATION} or {@link Mode#EXECUTION}, computation is coordinated
      * independently of the returned supplier's monitor. Holding that monitor
      * when calling {@code get()} does not by itself constitute recursive access.
      * <p>
@@ -332,7 +368,7 @@ public final class Lazy {
 
         Objects.requireNonNull(mode);
         Objects.requireNonNull(computingFunction);
-        if (mode == Mode.AT_MOST_ONCE) {
+        if (mode == Mode.INITIALIZATION) {
             return new AtMostOnceSupplier<>(computingFunction);
         }
         var result = LazyCollections.ofLazyList(mode, 1, _ -> computingFunction.get());
@@ -341,9 +377,9 @@ public final class Lazy {
 
     /**
      * {@return a new lazily computed list of the provided {@code size} using
-     * {@link Mode#AT_MOST_ONCE}}
+     * {@link Mode#INITIALIZATION}}
      * Equivalent to {@link #ofList(Mode, int, IntFunction)
-     * ofList(Mode.AT_MOST_ONCE, size, computingFunction)}.
+     * ofList(Mode.INITIALIZATION, size, computingFunction)}.
      *
      * @param size the size of the returned list
      * @param computingFunction the function computing a non-null element for an index
@@ -353,7 +389,7 @@ public final class Lazy {
      */
     public static <E> List<E> ofList(int size,
                                      IntFunction<? extends E> computingFunction) {
-        return ofList(Mode.AT_MOST_ONCE, size, computingFunction);
+        return ofList(Mode.INITIALIZATION, size, computingFunction);
     }
 
     /**
@@ -408,9 +444,9 @@ public final class Lazy {
 
     /**
      * {@return a new lazily computed map with the provided {@code keys} using
-     * {@link Mode#AT_MOST_ONCE}}
+     * {@link Mode#INITIALIZATION}}
      * Equivalent to {@link #ofMap(Mode, Set, Function)
-     * ofMap(Mode.AT_MOST_ONCE, keys, computingFunction)}.
+     * ofMap(Mode.INITIALIZATION, keys, computingFunction)}.
      *
      * @param keys the non-null keys of the returned map
      * @param computingFunction the function computing a non-null value for a key
@@ -421,7 +457,7 @@ public final class Lazy {
      */
     public static <K, V> Map<K, V> ofMap(Set<? extends K> keys,
                                          Function<? super K, ? extends V> computingFunction) {
-        return ofMap(Mode.AT_MOST_ONCE, keys, computingFunction);
+        return ofMap(Mode.INITIALIZATION, keys, computingFunction);
     }
 
     /**
@@ -457,7 +493,7 @@ public final class Lazy {
      * class Application {
      *
      *     private static final Map<Integer, Double> CACHE =
-     *             Lazy.ofMap(Lazy.Mode.RACE_TO_PUBLISH, Set.of(0, 1, 3, 42, 97),
+     *             Lazy.ofMap(Lazy.Mode.PUBLICATION, Set.of(0, 1, 3, 42, 97),
      *                     input -> Math.sqrt(input));
      *
      *     static Optional<Double> cachedSquareRoot(int input) {
@@ -495,9 +531,9 @@ public final class Lazy {
 
     /**
      * {@return a new lazily computed set drawn from {@code elementCandidates}
-     * using {@link Mode#AT_MOST_ONCE}}
+     * using {@link Mode#INITIALIZATION}}
      * Equivalent to {@link #ofSet(Mode, Set, Predicate)
-     * ofSet(Mode.AT_MOST_ONCE, elementCandidates, computingFunction)}.
+     * ofSet(Mode.INITIALIZATION, elementCandidates, computingFunction)}.
      *
      * @param elementCandidates the non-null candidates for membership
      * @param computingFunction the predicate computing a candidate's membership
@@ -507,7 +543,7 @@ public final class Lazy {
      */
     public static <E> Set<E> ofSet(Set<? extends E> elementCandidates,
                                    Predicate<? super E> computingFunction) {
-        return ofSet(Mode.AT_MOST_ONCE, elementCandidates, computingFunction);
+        return ofSet(Mode.INITIALIZATION, elementCandidates, computingFunction);
     }
 
     /**
@@ -571,7 +607,8 @@ public final class Lazy {
     /**
      * {@return an initializer that lazily computes and installs the value of
      *          an instance field}
-     * The supported modes are {@link Mode#RACE_TO_PUBLISH} and {@link Mode#SERIALIZED}.
+     * The supported modes are {@link Mode#NONE}, {@link Mode#PUBLICATION}, and
+     * {@link Mode#EXECUTION}.
      * The field's simple name and the receiver type select the nearest declaration
      * in that class or its superclasses. The field must be non-final and annotated
      * with {@link ReflectiveAccessOnly} to reserve its declaration. The immediate
@@ -579,7 +616,7 @@ public final class Lazy {
      * through a protected declaration in a different runtime package, the receiver
      * must also be an instance of the caller class or a subclass.
      * <p>
-     * In {@link Mode#SERIALIZED} mode, the initializer invokes the computing
+     * In {@link Mode#EXECUTION} mode, the initializer invokes the computing
      * function while holding the receiver's monitor. The computing function must
      * not call any overload of {@link Object#wait() Object.wait} on the receiver.
      * If it does, the behavior of that initialization is unspecified.
@@ -597,7 +634,8 @@ public final class Lazy {
      * If the token represents a supertype of {@code R}, the caller must ensure
      * that every value this initializer can observe is usable as {@code R}.
      * <p>
-     * If the initializer fills an array before publishing it and its elements
+     * In {@code PUBLICATION} or {@code EXECUTION} mode, if the initializer
+     * fills an array before publishing it and its elements
      * are never written again after initialization, a reader that acquires the
      * array can use {@link VarHandle#getStable getStable} on its elements, as in
      * the {@linkplain FieldInitializer##field-array code-point array example}.
@@ -640,7 +678,7 @@ public final class Lazy {
      *
      *     private static final Lazy.FieldInitializer<ParsedNumber, Integer> VALUE =
      *             Lazy.ofField(
-     *                     Lazy.Mode.RACE_TO_PUBLISH,     // Computation mode
+     *                     Lazy.Mode.PUBLICATION,         // Computation mode
      *                     ParsedNumber.class,            // Receiver type
      *                     Integer.class,                 // Result type
      *                     "value",                       // Field name
@@ -663,7 +701,7 @@ public final class Lazy {
      * @throws IllegalArgumentException if the field is missing, inaccessible,
      *         static, final, null-restricted, improperly annotated, or incompatible
      *         with the result token; if the name is invalid; or if {@code mode} is
-     *         {@link Mode#AT_MOST_ONCE}
+     *         {@link Mode#INITIALIZATION}
      * @see VarHandle#getStable(Object...)
      * @see VarHandle#getStableAcquire(Object...)
      * @since 29
@@ -688,7 +726,9 @@ public final class Lazy {
     /**
      * Provides lazy access to a field on a receiver. Initializers returned by
      * {@link Lazy#ofField(Mode, Class, Class, String, Function) Lazy.ofField}
-     * compute and install the field's value when needed.
+     * compute and install the field's value when needed. Reads through these
+     * initializers have the {@linkplain Lazy##performance constant-folding
+     * eligibility} of ordinary reads of the field with the same access semantics.
      * <p>
      * The functional method is {@link #get(Object) get}. A method reference
      * such as {@code initializer::get} can be used where a {@link Function} is expected.
@@ -720,14 +760,14 @@ public final class Lazy {
      *     }
      *
      *     private static final FieldInitializer<Document, Header> HEADER = Lazy.ofField(
-     *             Lazy.Mode.SERIALIZED,   // Computation mode
+     *             Lazy.Mode.EXECUTION,    // Computation mode
      *             Document.class,         // Receiver type
      *             Header.class,           // Result type
      *             "header",               // Field name
      *             Document::parseHeader); // Computing function
      *
      *     private static final FieldInitializer<Header, String> TITLE = Lazy.ofField(
-     *             Lazy.Mode.RACE_TO_PUBLISH, // Computation mode
+     *             Lazy.Mode.PUBLICATION,     // Computation mode
      *             Header.class,              // Receiver type
      *             String.class,              // Result type
      *             "title",                   // Field name
@@ -744,9 +784,10 @@ public final class Lazy {
      * document again.
      *
      * <h2 id="field-array">Lazily initializing an array</h2>
-     * In this example and the {@linkplain ##field-matrix matrix example}, the
-     * initializer returned by {@link Lazy#ofField(Mode, Class, Class, String, Function)
-     * Lazy.ofField} publishes the array stored in the field with release effects.
+     * This example uses {@link Mode#EXECUTION}, and the {@linkplain ##field-matrix
+     * matrix example} uses {@link Mode#PUBLICATION}. In both modes the initializer
+     * returned by {@link Lazy#ofField(Mode, Class, Class, String, Function) Lazy.ofField}
+     * publishes the array stored in the field with release effects.
      * A call to its {@link #get(Object) get} method that observes the array has
      * acquire effects.
      * <p>
@@ -776,7 +817,7 @@ public final class Lazy {
      *     }
      *
      *     private static final Lazy.FieldInitializer<CodePoints, int[]> POINTS = Lazy.ofField(
-     *             Lazy.Mode.SERIALIZED,                        // Computation mode
+     *             Lazy.Mode.EXECUTION,                         // Computation mode
      *             CodePoints.class,                            // Receiver type
      *             int[].class,                                 // Result type
      *             "points",                                    // Field name
@@ -817,7 +858,7 @@ public final class Lazy {
      *     private Cell[][] table;
      *
      *     private static final Lazy.FieldInitializer<Matrix, Cell[][]> TABLE = Lazy.ofField(
-     *             Lazy.Mode.RACE_TO_PUBLISH, // Computation mode
+     *             Lazy.Mode.PUBLICATION,     // Computation mode
      *             Matrix.class,              // Receiver type
      *             Cell[][].class,            // Result type
      *             "table",                   // Field name

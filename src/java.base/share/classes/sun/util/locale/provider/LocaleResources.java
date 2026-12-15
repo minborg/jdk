@@ -147,10 +147,10 @@ public class LocaleResources {
     // Defer field lookup until a localized template needs substitution.
     private static final class SkeletonInitializers {
         static final Lazy.FieldInitializer<LocaleResources, String> PREFERRED =
-                Lazy.ofField(Lazy.Mode.RACE_TO_PUBLISH, LocaleResources.class, String.class, "jPattern",
+                Lazy.ofField(Lazy.Mode.PUBLICATION, LocaleResources.class, String.class, "jPattern",
                         resources -> resources.resolveInputSkeleton("preferred"));
         static final Lazy.FieldInitializer<LocaleResources, String> ALLOWED =
-                Lazy.ofField(Lazy.Mode.RACE_TO_PUBLISH, LocaleResources.class, String.class, "CPattern",
+                Lazy.ofField(Lazy.Mode.PUBLICATION, LocaleResources.class, String.class, "CPattern",
                         LocaleResources::initCPattern);
     }
 

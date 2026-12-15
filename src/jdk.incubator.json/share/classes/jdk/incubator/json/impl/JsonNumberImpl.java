@@ -54,16 +54,16 @@ import jdk.incubator.json.JsonNumber;
 public final class JsonNumberImpl implements JsonNumber, JsonValueSupport {
 
     private static final Lazy.FieldInitializer<JsonNumberImpl, String> NUM_STRING =
-            Lazy.ofField(Lazy.Mode.RACE_TO_PUBLISH, JsonNumberImpl.class, String.class, "numString",
+            Lazy.ofField(Lazy.Mode.PUBLICATION, JsonNumberImpl.class, String.class, "numString",
                     JsonNumberImpl::initNumString);
     private static final Lazy.FieldInitializer<JsonNumberImpl, OptionalInt> NUM_INTEGER =
-            Lazy.ofField(Lazy.Mode.RACE_TO_PUBLISH, JsonNumberImpl.class, OptionalInt.class, "numInteger",
+            Lazy.ofField(Lazy.Mode.PUBLICATION, JsonNumberImpl.class, OptionalInt.class, "numInteger",
                     JsonNumberImpl::initNumInteger);
     private static final Lazy.FieldInitializer<JsonNumberImpl, OptionalLong> NUM_LONG =
-            Lazy.ofField(Lazy.Mode.RACE_TO_PUBLISH, JsonNumberImpl.class, OptionalLong.class, "numLong",
+            Lazy.ofField(Lazy.Mode.PUBLICATION, JsonNumberImpl.class, OptionalLong.class, "numLong",
                     JsonNumberImpl::initNumLong);
     private static final Lazy.FieldInitializer<JsonNumberImpl, OptionalDouble> NUM_DOUBLE =
-            Lazy.ofField(Lazy.Mode.RACE_TO_PUBLISH, JsonNumberImpl.class, OptionalDouble.class, "numDouble",
+            Lazy.ofField(Lazy.Mode.PUBLICATION, JsonNumberImpl.class, OptionalDouble.class, "numDouble",
                     JsonNumberImpl::initNumDouble);
 
     private final char[] doc;

@@ -87,7 +87,7 @@ class ComputationOutcomes {
         var calls = new AtomicInteger();
         var firstEntered = new CompletableFuture<Void>();
         var releaseFirst = new CompletableFuture<Void>();
-        var supplier = Lazy.ofSupplier(Mode.RACE_TO_PUBLISH, () -> {
+        var supplier = Lazy.ofSupplier(Mode.PUBLICATION, () -> {
             int call = calls.incrementAndGet();
             if (call == 1) {
                 firstEntered.complete(null);
@@ -125,7 +125,7 @@ class ComputationOutcomes {
         var calls = new AtomicInteger();
         var failure = new ClassCastException("from value computation");
         var keys = Set.of("key");
-        var flaky = Lazy.ofMap(Mode.RACE_TO_PUBLISH, keys, _ -> switch (calls.incrementAndGet()) {
+        var flaky = Lazy.ofMap(Mode.PUBLICATION, keys, _ -> switch (calls.incrementAndGet()) {
             case 1 -> throw failure;
             case 2 -> null;
             default -> 42;
@@ -142,7 +142,7 @@ class ComputationOutcomes {
 
     @Test
     void mapEqualityRejectsIncompatibleLookupKey() {
-        var lazy = Lazy.ofMap(Mode.RACE_TO_PUBLISH, Set.of("key"), _ -> 42);
+        var lazy = Lazy.ofMap(Mode.PUBLICATION, Set.of("key"), _ -> 42);
         var other = new TreeMap<>(Map.of(1, 42));
         assertFalse(lazy.equals(other));
         assertFalse(lazy.equals(Collections.singletonMap(null, 42)));
@@ -151,7 +151,7 @@ class ComputationOutcomes {
 
     @Test
     void mapEqualityChecksEveryReceiverKey() {
-        var lazy = Lazy.ofMap(Mode.RACE_TO_PUBLISH, Set.of("a", "b"), _ -> 42);
+        var lazy = Lazy.ofMap(Mode.PUBLICATION, Set.of("a", "b"), _ -> 42);
         var other = new IdentityHashMap<String, Integer>();
         other.put("a", 42);
         other.put(new String("a"), 42);
@@ -170,13 +170,13 @@ class ComputationOutcomes {
         var calls = new AtomicInteger();
         var first = new ClassCastException("from key computation");
         var second = new NullPointerException("from key computation");
-        var key = Lazy.ofList(Mode.RACE_TO_PUBLISH, 1, _ -> switch (calls.incrementAndGet()) {
+        var key = Lazy.ofList(Mode.PUBLICATION, 1, _ -> switch (calls.incrementAndGet()) {
             case 1 -> throw first;
             case 2 -> throw second;
             default -> "key";
         });
-        var left = Lazy.ofMap(Mode.RACE_TO_PUBLISH, Set.of(key), _ -> 42);
-        var right = Lazy.ofMap(Mode.RACE_TO_PUBLISH, Set.of(List.of("key")), _ -> 42);
+        var left = Lazy.ofMap(Mode.PUBLICATION, Set.of(key), _ -> 42);
+        var right = Lazy.ofMap(Mode.PUBLICATION, Set.of(List.of("key")), _ -> 42);
 
         assertEquals(0, calls.get());
         assertSame(first, assertThrows(ClassCastException.class, () -> left.equals(right)));
@@ -189,13 +189,13 @@ class ComputationOutcomes {
     @Test
     void mapKeyComparisonCanHandleNestedFailure() {
         var calls = new AtomicInteger();
-        var lazyKey = Lazy.ofMap(Mode.RACE_TO_PUBLISH, Set.of("inner"), _ -> {
+        var lazyKey = Lazy.ofMap(Mode.PUBLICATION, Set.of("inner"), _ -> {
             if (calls.incrementAndGet() == 1) {
                 throw new ClassCastException("from inner value computation");
             }
             return 1;
         });
-        var lazy = Lazy.ofMap(Mode.RACE_TO_PUBLISH, Set.of(lazyKey), _ -> 42);
+        var lazy = Lazy.ofMap(Mode.PUBLICATION, Set.of(lazyKey), _ -> 42);
         var other = Map.of(new HashMap<>(Map.of("inner", 1)), 42);
 
         // HashMap.equals handles the exception from reading the lazy key's value.
@@ -209,13 +209,13 @@ class ComputationOutcomes {
     void mapEqualityRetriesWithDifferentlyRepresentedStoredKeys() {
         var calls = new AtomicInteger();
         var failure = new IllegalStateException("from key computation");
-        var lazyKey = Lazy.ofList(Mode.RACE_TO_PUBLISH, 1, _ -> {
+        var lazyKey = Lazy.ofList(Mode.PUBLICATION, 1, _ -> {
             if (calls.incrementAndGet() == 1) {
                 throw failure;
             }
             return "key";
         });
-        var lazy = Lazy.ofMap(Mode.RACE_TO_PUBLISH, Set.of(lazyKey), _ -> 42);
+        var lazy = Lazy.ofMap(Mode.PUBLICATION, Set.of(lazyKey), _ -> 42);
         var sorted = new TreeMap<ArrayList<String>, Integer>((a, b) ->
                 Arrays.compare(a.toArray(String[]::new), b.toArray(String[]::new)));
         sorted.put(new ArrayList<>(List.of("key")), 42);
@@ -231,7 +231,7 @@ class ComputationOutcomes {
         var calls = new AtomicInteger();
         var failure = new NullPointerException("from value computation");
         var keys = Set.of("key");
-        var lazy = Lazy.ofMap(Mode.RACE_TO_PUBLISH, keys, _ -> {
+        var lazy = Lazy.ofMap(Mode.PUBLICATION, keys, _ -> {
             if (calls.incrementAndGet() == 1) throw failure;
             return 42;
         });
@@ -246,7 +246,7 @@ class ComputationOutcomes {
     }
 
     @ParameterizedTest
-    @EnumSource(value = Mode.class, names = {"RACE_TO_PUBLISH", "SERIALIZED"})
+    @EnumSource(value = Mode.class, names = {"NONE", "PUBLICATION", "EXECUTION"})
     void supplierRetriesAfterNullResult(Mode mode) {
         var calls = new AtomicInteger();
         var value = new Object();
@@ -260,7 +260,7 @@ class ComputationOutcomes {
     }
 
     @ParameterizedTest
-    @EnumSource(value = Mode.class, names = {"RACE_TO_PUBLISH", "SERIALIZED"})
+    @EnumSource(value = Mode.class, names = {"NONE", "PUBLICATION", "EXECUTION"})
     void supplierRetriesAfterError(Mode mode) {
         var calls = new AtomicInteger();
         var value = new Object();
@@ -278,11 +278,10 @@ class ComputationOutcomes {
         assertEquals(2, calls.get());
     }
 
-    @ParameterizedTest
-    @EnumSource(value = Mode.class, names = {"AT_MOST_ONCE", "SERIALIZED"})
-    void detectsReentryOnlyForTheSameResult(Mode mode) {
+    @Test
+    void initializationDetectsReentryOnlyForTheSameResult() {
         class Cache {
-            final List<Integer> values = Lazy.ofList(mode, 2, this::compute);
+            final List<Integer> values = Lazy.ofList(Mode.INITIALIZATION, 2, this::compute);
 
             int compute(int index) {
                 if (index == 0) {
@@ -301,7 +300,7 @@ class ComputationOutcomes {
     void failureInstalledThroughViewIsVisibleInParent() {
         var calls = new AtomicInteger();
         var original = new IllegalStateException();
-        var parent = Lazy.ofList(Mode.AT_MOST_ONCE, 3, i -> {
+        var parent = Lazy.ofList(Mode.INITIALIZATION, 3, i -> {
             calls.incrementAndGet();
             throw original;
         });

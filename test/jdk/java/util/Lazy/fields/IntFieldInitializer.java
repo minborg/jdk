@@ -43,7 +43,7 @@ import java.util.function.IntUnaryOperator;
 import jdk.test.lib.Utils;
 import org.junit.jupiter.api.Test;
 
-import static java.util.Lazy.Mode.RACE_TO_PUBLISH;
+import static java.util.Lazy.Mode.PUBLICATION;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -66,7 +66,7 @@ public class IntFieldInitializer {
             calls.incrementAndGet();
             return candidate.get();
         };
-        FieldInitializer raw = Lazy.ofField(RACE_TO_PUBLISH,
+        FieldInitializer raw = Lazy.ofField(PUBLICATION,
                 Holder.class, int.class, "value", (Function) computingFunction);
         assertThrows(NullPointerException.class, () -> raw.get(null));
         assertThrows(ClassCastException.class, () -> raw.get(new Object()));
@@ -99,8 +99,8 @@ public class IntFieldInitializer {
             writes[id] = candidate;
             return candidate;
         };
-        var first = Lazy.ofField(RACE_TO_PUBLISH, Holder.class, int.class, "value", holder -> compute.applyAsInt(0));
-        var second = Lazy.ofField(RACE_TO_PUBLISH, Holder.class, Integer.class, "value", holder -> compute.applyAsInt(1));
+        var first = Lazy.ofField(PUBLICATION, Holder.class, int.class, "value", holder -> compute.applyAsInt(0));
+        var second = Lazy.ofField(PUBLICATION, Holder.class, Integer.class, "value", holder -> compute.applyAsInt(1));
         try (var pool = Executors.newFixedThreadPool(2)) {
             var a = pool.submit(() -> computeAndCheck(first, receiver, writes));
             var b = pool.submit(() -> computeAndCheck(second, receiver, writes));
