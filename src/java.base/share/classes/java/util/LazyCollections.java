@@ -34,7 +34,6 @@ import jdk.internal.vm.annotation.Stable;
 import java.lang.reflect.Array;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.BiConsumer;
-import java.util.function.BiFunction;
 import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.function.IntFunction;
@@ -57,21 +56,30 @@ final class LazyCollections {
 
     @jdk.internal.vm.annotation.TrustFinalFields
     @jdk.internal.ValueBased
-    static final class LazyList<E> extends AbstractLazyList<E> {
+    static final class LazyList<E>
+            extends ImmutableCollections.AbstractImmutableList<E> {
 
         @Stable
         private final E[] elements;
+        // Keeping track of `size` separately reduces bytecode size compared to
+        // using `elements.length`.
+        private final int size;
         private final FunctionHolder<IntFunction<? extends E>> functionHolder;
         private final Mutexes mutexes;
         private final Throwables throwables;
 
-        private LazyList(Lazy.Mode mode, int size, IntFunction<? extends E> computingFunction) {
+        private LazyList(int size, IntFunction<? extends E> computingFunction) {
             this.elements = newGenericArray(size);
+            this.size = size;
             this.functionHolder = new FunctionHolder<>(computingFunction, size);
             this.mutexes = new Mutexes(size);
-            this.throwables = mode == Lazy.Mode.INITIALIZATION ? new Throwables(size) : null;
-            super(size);
+            this.throwables = new Throwables(size);
+            super();
         }
+
+        @Override public boolean  isEmpty() { return size == 0; }
+        @Override public int      size() { return size; }
+        @Override public Object[] toArray() { return copyInto(new Object[size]); }
 
         @ForceInline
         @Override
@@ -81,27 +89,8 @@ final class LazyCollections {
         }
 
         private E getSlowPath(int i) {
-            return orElseComputeSlowPath(elements, i, mutexes, throwables, i, functionHolder, IntFunction::apply);
+            return orElseComputeSlowPath(elements, i, mutexes, throwables, i, functionHolder);
         }
-
-        @SuppressWarnings("unchecked")
-        @ForceInline
-        private E contentsAcquire(long offset) {
-            return (E) UNSAFE.getReferenceAcquire(elements, offset);
-        }
-    }
-
-    @jdk.internal.vm.annotation.TrustFinalFields
-    abstract static class AbstractLazyList<E> extends ImmutableCollections.AbstractImmutableList<E> {
-        final int size;
-
-        AbstractLazyList(int size) {
-            this.size = size;
-        }
-
-        @Override public boolean  isEmpty() { return size == 0; }
-        @Override public int      size() { return size; }
-        @Override public Object[] toArray() { return copyInto(new Object[size]); }
 
         @Override
         @SuppressWarnings("unchecked")
@@ -148,97 +137,12 @@ final class LazyCollections {
             return (T[]) a;
         }
 
-    }
-
-    @FunctionalInterface
-    private interface IndexedFunction<K, V> {
-        V apply(K key, int index);
-    }
-
-    private static final class PlainValues<K, V> implements IndexedFunction<K, V> {
-        @Stable
-        private final V[] values;
-        private IndexedFunction<K, V> function;
-        private int remaining;
-
-        PlainValues(int size, int backingSize, IndexedFunction<K, V> function) {
-            values = newGenericArray(backingSize);
-            this.function = size == 0 ? null : function;
-            remaining = size;
-        }
-
-        @Override
-        public V apply(K key, int index) {
-            V installed = values[index];
-            return installed != null ? installed : compute(key, index);
-        }
-
-        private V compute(K key, int index) {
-            V candidate = Objects.requireNonNull(function.apply(key, index));
-            // A nested computation on this thread may already have installed a value.
-            V installed = values[index];
-            if (installed != null) {
-                return installed;
-            }
-            values[index] = candidate;
-            if (--remaining == 0) {
-                function = null;
-            }
-            return candidate;
-        }
-    }
-
-    private static final class PublishingValues<K, V> implements IndexedFunction<K, V> {
-        @Stable
-        private final V[] values;
-        private final FunctionHolder<IndexedFunction<K, V>> functionHolder;
-
-        PublishingValues(int size, int backingSize, IndexedFunction<K, V> function) {
-            values = newGenericArray(backingSize);
-            functionHolder = new FunctionHolder<>(function, size);
-        }
-
-        @Override
         @SuppressWarnings("unchecked")
-        public V apply(K key, int index) {
-            long offset = offsetFor(index);
-            V installed = (V) UNSAFE.getReferenceAcquire(values, offset);
-            if (installed != null) {
-                return installed;
-            }
-            // Snapshot the function before rechecking for an installed value. A null function
-            // means the last installation has completed, including for this index.
-            var function = functionHolder.function();
-            installed = (V) UNSAFE.getReferenceAcquire(values, offset);
-            if (installed != null) {
-                return installed;
-            }
-            V candidate = Objects.requireNonNull(function.apply(key, index));
-            // Another thread, or a nested computation on this thread, may have won.
-            installed = (V) UNSAFE.compareAndExchangeReference(values, offset, null, candidate);
-            if (installed != null) {
-                return installed;
-            }
-            functionHolder.countDown();
-            return candidate;
+        @ForceInline
+        private E contentsAcquire(long offset) {
+            return (E) UNSAFE.getReferenceAcquire(elements, offset);
         }
 
-    }
-
-    @jdk.internal.vm.annotation.TrustFinalFields
-    @jdk.internal.ValueBased
-    private static final class IndexedLazyList<E> extends AbstractLazyList<E> {
-        private final IndexedFunction<Void, E> values;
-
-        IndexedLazyList(int size, IndexedFunction<Void, E> values) {
-            super(size);
-            this.values = values;
-        }
-
-        @Override
-        public E get(int index) {
-            return values.apply(null, Objects.checkIndex(index, size));
-        }
     }
 
     @jdk.internal.vm.annotation.TrustFinalFields
@@ -251,7 +155,7 @@ final class LazyCollections {
         private final Integer min;
         private final IntPredicate member;
 
-        public LazyEnumMap(Lazy.Mode mode, Set<K> set,
+        public LazyEnumMap(Set<K> set,
                            Class<K> enumType,
                            int min,
                            int backingSize,
@@ -260,7 +164,7 @@ final class LazyCollections {
             this.enumType = enumType;
             this.min = min;
             this.member = member;
-            super(mode, set, backingSize, computingFunction);
+            super(set, set.size(), backingSize, computingFunction);
         }
 
         @Override
@@ -268,11 +172,6 @@ final class LazyCollections {
         public boolean containsKey(Object o) {
             return enumType.isAssignableFrom(o.getClass())
                     && member.test(((Enum<?>) o).ordinal());
-        }
-
-        @Override
-        K storedKey(Object key) {
-            return containsKey(key) ? enumType.cast(key) : null;
         }
 
         @ForceInline
@@ -297,79 +196,148 @@ final class LazyCollections {
 
     }
 
+    private sealed interface KeyIndexMap<K> {
+        int findSlot(Object key);
+
+        K keyAt(int index);
+
+        int valueAt(int index);
+
+        static <K> KeyIndexMap<K> of(Set<K> keys) {
+            if (keys.isEmpty()) {
+                return new EmptyKeyIndexMap<>();
+            }
+            if (keys.size() == 1) {
+                return new SingletonKeyIndexMap<>(keys.iterator().next());
+            }
+
+            return new HashKeyIndexMap<>(keys);
+        }
+
+        final class EmptyKeyIndexMap<K> implements KeyIndexMap<K> {
+            @Override
+            public int findSlot(Object key) { return -1; }
+
+            @Override
+            public K keyAt(int index) { throw new IndexOutOfBoundsException(); }
+
+            @Override
+            public int valueAt(int index) { throw new IndexOutOfBoundsException(); }
+        }
+
+        final class SingletonKeyIndexMap<K> implements KeyIndexMap<K> {
+            @Stable
+            private final K key;
+
+            SingletonKeyIndexMap(K key) {
+                Objects.requireNonNull(key);
+                this.key = key;
+            }
+
+            @Override
+            public int findSlot(Object key) { return key.equals(this.key) ? 0 : -1; }
+
+            @ForceInline
+            @Override
+            public K keyAt(int index) {
+                return key;
+            }
+
+            @ForceInline
+            @Override
+            public int valueAt(int index) {
+                return 0;
+            }
+        }
+
+        final class HashKeyIndexMap<K> implements KeyIndexMap<K> {
+            @Stable
+            private final int[] indices;
+            @Stable
+            private final K[] keys;
+
+            HashKeyIndexMap(Set<K> keys) {
+                this.keys = newGenericArray(keys.size() << 1);
+                this.indices = new int[keys.size() << 1];
+                int i = 1;  // Allow constant folding even for the first index
+                for (K key : keys) {
+                    int slot = findSlot(key);
+                    int idx = -(slot + 1);
+                    this.keys[idx] = Objects.requireNonNull(key);
+                    this.indices[idx] = i++;
+                }
+            }
+
+            @Override
+            public int findSlot(Object key) {
+                int idx = Math.floorMod(key.hashCode(), keys.length);
+                while (true) {
+                    K ek = keys[idx];
+                    if (ek == null) {
+                        return -idx - 1;
+                    } else if (key.equals(ek)) {
+                        return idx;
+                    } else if (++idx == keys.length) {
+                        idx = 0;
+                    }
+                }
+            }
+
+            @Override
+            public K keyAt(int index) {
+                return keys[index];
+            }
+
+            @Override
+            public int valueAt(int index) {
+                return indices[index] - 1;
+            }
+        }
+    }
+
     @jdk.internal.vm.annotation.TrustFinalFields
     private static final class LazyMap<K, V>
             extends AbstractLazyMap<K, V> {
+        private final KeyIndexMap<K> indexMapper;
 
-        // Use an unmodifiable map with known entries that are @Stable. Lookups through this map can be folded because
-        // it is created using Map.ofEntries. This allows us to avoid creating a separate hashing function.
-        private final Map<K, Integer> indexMapper;
-        @Stable
-        private final K[] keysByIndex;
-
-        public LazyMap(Lazy.Mode mode, Set<K> keys, Function<? super K, ? extends V> computingFunction) {
-            @SuppressWarnings("unchecked")
-            final Entry<K, Integer>[] entries = (Entry<K, Integer>[]) new Entry<?, ?>[keys.size()];
-            final K[] storedKeys = newGenericArray(keys.size());
-            int i = 0;
-            for (K k : keys) {
-                storedKeys[i] = k;
-                entries[i] = Map.entry(k, i);
-                i++;
+        public LazyMap(Set<K> keys, Function<? super K, ? extends V> computingFunction) {
+            if (keys instanceof AbstractLazyMap.LazyMapEntrySet<?,?> es) {
+                keys = Set.of(es.toArray(LazyCollections::newGenericArray));
             }
-            this.keysByIndex = storedKeys;
-            this.indexMapper = Map.ofEntries(entries);
-            super(mode, keys, i, computingFunction);
+
+            this.indexMapper = KeyIndexMap.of(keys);
+            final int i = keys.size();
+            super(keys, i, i, computingFunction);
         }
 
         @ForceInline
         @Override
         public V getOrDefault(Object key, V defaultValue) {
-            final Integer index = indexMapper.get(key);
-            if (index != null) {
-                return orElseCompute(keysByIndex[index], index);
+            Objects.requireNonNull(key);
+            final int slot = indexMapper.findSlot(key);
+            if (slot >= 0) {
+                final K k = indexMapper.keyAt(slot);
+                return orElseCompute(k, indexMapper.valueAt(slot));
             }
+
             return defaultValue;
         }
 
-        @Override public boolean containsKey(Object o) { return indexMapper.containsKey(o); }
-
-        @Override
-        K storedKey(Object key) {
-            Integer index = indexMapper.get(key);
-            return index == null ? null : keysByIndex[index];
+        @Override public boolean containsKey(Object o) {
+            Objects.requireNonNull(o);
+            return indexMapper.findSlot(o) >= 0;
         }
 
         @ForceInline
         @Override
-        // This method will throw an NPE if the key does not exist. So, callers need to
-        // make sure the key exist before invoking this method.
+        // This method will throw a NoSuchElementException if the key does not exist.
+        // So, callers need to make sure the key exist before invoking this method.
         int indexFor(K key) {
-            return indexMapper.get(key);
-        }
-    }
-
-    @jdk.internal.vm.annotation.TrustFinalFields
-    private static final class SerializedMapValues<K, V>
-            extends FunctionHolder<Function<? super K, ? extends V>> implements IndexedFunction<K, V> {
-        private final Mutexes mutexes;
-        private final Throwables throwables;
-        @Stable
-        private final V[] values;
-
-        SerializedMapValues(Lazy.Mode mode, int size, int backingSize, Function<? super K, ? extends V> function) {
-            super(function, size);
-            values = newGenericArray(backingSize);
-            mutexes = new Mutexes(backingSize);
-            throwables = mode == Lazy.Mode.INITIALIZATION ? new Throwables(backingSize) : null;
-        }
-
-        @Override
-        @SuppressWarnings("unchecked")
-        @ForceInline
-        public V apply(K key, int index) {
-            V v = (V) UNSAFE.getReferenceAcquire(values, offsetFor(index));
-            return v != null ? v : orElseComputeSlowPath(values, index, mutexes, throwables, key, this, Function::apply);
+            final int slot = indexMapper.findSlot(key);
+            if (slot < 0) {
+                throw new NoSuchElementException("Key not found: " + key);
+            }
+            return indexMapper.valueAt(slot);
         }
     }
 
@@ -377,9 +345,14 @@ final class LazyCollections {
     private static abstract sealed class AbstractLazyMap<K, V>
             extends ImmutableCollections.AbstractImmutableMap<K, V> {
 
+        private final Mutexes mutexes;
+        private final Throwables throwables;
         private final int size;
-        private final IndexedFunction<K, V> functionHolder;
+        private final FunctionHolder<Function<? super K, ? extends V>> functionHolder;
         private final Set<Entry<K, V>> entrySet;
+        // This field shadows AbstractMap.values which is of another type
+        @Stable
+        private final V[] values;
         // This field shadows AbstractMap.keySet which is not trusted
         private final Set<K> keySet;
 
@@ -388,24 +361,22 @@ final class LazyCollections {
         @Stable
         private long hash;
 
-        private AbstractLazyMap(Lazy.Mode mode,
-                                Set<K> keySet,
+        private AbstractLazyMap(Set<K> keySet,
+                                int size,
                                 int backingSize,
                                 Function<? super K, ? extends V> computingFunction) {
-            this.size = keySet.size();
-            this.functionHolder = switch (mode) {
-                case NONE -> new PlainValues<>(size, backingSize, (key, _) -> computingFunction.apply(key));
-                case PUBLICATION -> new PublishingValues<>(size, backingSize, (key, _) -> computingFunction.apply(key));
-                case EXECUTION, INITIALIZATION -> new SerializedMapValues<>(mode, size, backingSize, computingFunction);
-            };
+            this.size = size;
+            this.functionHolder = new FunctionHolder<>(computingFunction, size);
+            this.values = newGenericArray(backingSize);
+            this.mutexes = new Mutexes(backingSize);
+            this.throwables = new Throwables(backingSize);
             this.keySet = keySet;
+            super();
             this.entrySet = LazyMapEntrySet.of(this);
         }
 
         // Abstract methods
         @Override public abstract boolean containsKey(Object o);
-        // Returns the stored key equal to the non-null lookup key, or null if absent.
-        abstract K storedKey(Object key);
         abstract int indexFor(K key);
 
         // Public methods
@@ -423,11 +394,6 @@ final class LazyCollections {
                 }
             }
             return false;
-        }
-
-        @Override
-        public final boolean equals(Object o) {
-            return o == this || o instanceof Map<?, ?> other && entrySet.equals(other.entrySet());
         }
 
         @Override
@@ -464,9 +430,15 @@ final class LazyCollections {
             return getOrDefault(key, null);
         }
 
+        @SuppressWarnings("unchecked")
         @ForceInline
         final V orElseCompute(K key, int index) {
-            return functionHolder.apply(key, index);
+            final long offset = offsetFor(index);
+            final V v = (V) UNSAFE.getReferenceAcquire(values, offset);
+            if (v != null) {
+                return v;
+            }
+            return orElseComputeSlowPath(values, index, mutexes, throwables, key, functionHolder);
         }
 
         @jdk.internal.vm.annotation.TrustFinalFields
@@ -485,41 +457,6 @@ final class LazyCollections {
             @Override public Iterator<Entry<K, V>> iterator() { return LazyMapIterator.of(map); }
             @Override public int                   size() { return map.size(); }
             @Override public int                   hashCode() { return map.hashCode(); }
-
-            @Override
-            public boolean contains(Object o) {
-                return matchingKey(o) != null;
-            }
-
-            @Override
-            public boolean equals(Object o) {
-                if (o == this) {
-                    return true;
-                }
-                if (!(o instanceof Set<?> other) || other.size() != size()) {
-                    return false;
-                }
-                // A reference-equality map can expose multiple entries equal to one of ours.
-                // Track our stored keys by identity so this bookkeeping never calls user code.
-                var matched = new IdentityHashMap<K, Boolean>();
-                for (Object entry : other) {
-                    K key = matchingKey(entry);
-                    if (key == null || matched.put(key, Boolean.TRUE) != null) {
-                        return false;
-                    }
-                }
-                return matched.size() == size();
-            }
-
-            private K matchingKey(Object o) {
-                if (!(o instanceof Entry<?, ?> entry)) {
-                    return null;
-                }
-                Object key = entry.getKey();
-                K storedKey = key == null ? null : map.storedKey(key);
-                // Compare against the actual entry, including for entries using reference equality.
-                return storedKey != null && entry.equals(new LazyEntry<>(storedKey, map)) ? storedKey : null;
-            }
 
             // For @ValueBased
             private static <K, V> LazyMapEntrySet<K, V> of(AbstractLazyMap<K, V> outer) {
@@ -606,35 +543,7 @@ final class LazyCollections {
                 super();
             }
 
-            @Override
-            public Iterator<V> iterator() {
-                return new Iterator<>() {
-                    private final Iterator<K> keys = map.keySet.iterator();
-                    private K pending;
-
-                    @Override
-                    public boolean hasNext() {
-                        return pending != null || keys.hasNext();
-                    }
-
-                    @Override
-                    public V next() {
-                        for (;;) {
-                            if (pending == null) {
-                                pending = keys.next();
-                            }
-                            K key = pending;
-                            V value = map.get(key);
-                            // A nested next() may have consumed this key or left another pending.
-                            if (pending == key) {
-                                pending = null;
-                                return value;
-                            }
-                        }
-                    }
-                };
-            }
-
+            @Override public Iterator<V> iterator() { return map.new ValueIterator(); }
             @Override public int         size() { return map.size(); }
             @Override public boolean     isEmpty() { return map.isEmpty(); }
             @Override public boolean     contains(Object v) { return map.containsValue(v); }
@@ -664,9 +573,9 @@ final class LazyCollections {
         @Stable
         private long hash;
 
-        public LazySet(Lazy.Mode mode, Set<? extends E> elementCandidates,
+        public LazySet(Set<? extends E> elementCandidates,
                        Predicate<? super E> computingFunction) {
-            this.map = Lazy.ofMap(mode, elementCandidates, computingFunction::test);
+            this.map = Lazy.ofMap(elementCandidates, computingFunction::test);
             super();
         }
 
@@ -707,8 +616,7 @@ final class LazyCollections {
 
             private final Iterator<Map.Entry<E, Boolean>> iterator;
 
-            private Map.Entry<E, Boolean> pending;
-            private E current;
+            E current;
 
             public LazySetIterator(Iterator<Map.Entry<E, Boolean>> iterator) {
                 this.iterator = iterator;
@@ -717,32 +625,32 @@ final class LazyCollections {
 
             @Override
             public boolean hasNext() {
-                while (current == null) {
-                    if (pending == null) {
-                        if (!iterator.hasNext()) {
-                            return false;
-                        }
-                        pending = iterator.next();
-                    }
-                    var candidate = pending;
-                    boolean included = candidate.getValue();
-                    // The predicate may have reentered this iterator and advanced past the candidate.
-                    if (pending == candidate) {
-                        if (included) {
-                            current = candidate.getKey();
-                        }
-                        pending = null;
+                if (current != null) {
+                    return true;
+                }
+                while (iterator.hasNext()) {
+                    Map.Entry<E, Boolean> e = iterator.next();
+                    if (e.getValue()) {
+                        current = e.getKey();
+                        return true;
                     }
                 }
-                return true;
+                return false;
             }
 
             @Override
             public E next() {
+                E e = current;
+                if (e != null) {
+                    return consumeCurrent(e);
+                }
                 if (!hasNext()) {
                     throw new NoSuchElementException();
                 }
-                E e = current;
+                return consumeCurrent(current);
+            }
+
+            private E consumeCurrent(E e) {
                 current = null;
                 return e;
             }
@@ -794,7 +702,9 @@ final class LazyCollections {
             // Snapshot
             var mutexes = this.mutexes;
             if (mutexes == null) {
-                // Every result has already been installed or its failure recorded.
+                // We have already computed all the elements and if we end up here
+                // there was at least one unchecked exception thrown by the
+                // computing function.
                 return null;
             }
             // Check if there already is a mutex (Object or TOMB_STONE)
@@ -824,8 +734,8 @@ final class LazyCollections {
      * Class names are used instead of Class objects to avoid pinning class loaders after
      * a failed computation.
      * <p>
-     * A failure is recorded under the per-index monitor. Other threads observe it
-     * after acquiring that monitor or observing its release through {@link Mutexes}.
+     * This class is not thread safe across indices. However, it will always be accessed
+     * under the same monitor for a given index.
      */
     private static final class Throwables {
 
@@ -858,16 +768,15 @@ final class LazyCollections {
 
 
     @SuppressWarnings("unchecked")
-    private static <K, T, F> T orElseComputeSlowPath(final T[] array,
+    private static <T> T orElseComputeSlowPath(final T[] array,
                                        final int index,
                                        final Mutexes mutexes,
                                        final Throwables throwables,
-                                       final K input,
-                                       final FunctionHolder<F> functionHolder,
-                                       final BiFunction<F, K, T> compute) {
+                                       final Object input,
+                                       final FunctionHolder<?> functionHolder) {
         final long offset = offsetFor(index);
         final Object mutex = mutexes.acquireMutex(offset);
-        if (mutex == null || mutex == Mutexes.TOMB_STONE) {
+        if (mutex == null) {
             // There might be a race where the value is already computed and
             // the mutex is cleared, so we need to re-check the value again
             final T t = (T) UNSAFE.getReferenceAcquire(array, offset);
@@ -878,43 +787,40 @@ final class LazyCollections {
             // There must be an exception
             throw cannotReachHere(functionHolder, input);
         }
-        if (throwables != null && Thread.holdsLock(mutex)) {
-            throw new IllegalStateException("Recursive initialization of a lazy collection is illegal: " + describeInput(input));
-        }
+        preventReentry(mutex, input);
         synchronized (mutex) {
-            T installed = array[index];  // Plain semantics suffice under the monitor.
-            if (installed != null) {
-                return installed;
-            }
-            throwIfPreviousException(index, throwables, input);
-            final T candidate;
-            try {
-                candidate = Objects.requireNonNull(compute.apply(functionHolder.function(), input));
-            } catch (Throwable x) {
-                if (throwables == null) {
-                    throw x;
+            final T t = array[index];  // Plain semantics suffice here
+            if (t == null) {
+                throwIfPreviousException(index, throwables, input);
+                try {
+                    final T newValue = switch (functionHolder.function()) {
+                        case IntFunction<?> iFun -> (T) iFun.apply((int) input);
+                        case Function<?, ?> fun  -> ((Function<Object, T>) fun).apply(input);
+                        default                  -> throw cannotReachHere(functionHolder, input);
+                    };
+                    Objects.requireNonNull(newValue);
+
+                    // The mutex is not reentrant so we know newValue should be returned
+                    set(array, index, mutex, newValue);
+                    return newValue;
+                } catch (Throwable x) {
+                    throwables.set(index, x);
+                    // Wrap the initial throwable without pinning its class loader.
+                    throw noSuchElementException(x.getClass().getName(), input, x);
+                } finally {
+                    // Reduce the counter and if it reaches zero, clear the reference
+                    // to the underlying holder.
+                    functionHolder.countDown();
+
+                    // We do not need the mutex anymore
+                    mutexes.releaseMutex(offset);
                 }
-                throwables.set(index, x);
-                functionHolder.countDown();
-                mutexes.releaseMutex(offset);
-                throw noSuchElementException(x.getClass().getName(), input, x);
             }
-            // A reentrant EXECUTION computation may have installed the result and retired its mutex.
-            installed = array[index];
-            if (installed != null) {
-                return installed;
-            }
-            UNSAFE.putReferenceRelease(array, offset, candidate);
-            functionHolder.countDown();
-            mutexes.releaseMutex(offset);
-            return candidate;
+            return t;
         }
     }
 
     private static void throwIfPreviousException(int index, Throwables throwables, Object input) {
-        if (throwables == null) {
-            return;
-        }
         final var throwable = throwables.get(index);
         if (throwable.isPresent()) {
             throw noSuchElementException(throwable.get(), input, null);
@@ -924,13 +830,14 @@ final class LazyCollections {
     private static NoSuchElementException noSuchElementException(String throwableName,
                                                          Object input,
                                                          Throwable cause) {
+        final String isolatedToString = isolateToString(input);
         var message = "Unable to access the lazy collection because " + throwableName +
-                " was thrown at initial computation for input '" + describeInput(input) + "'";
+                " was thrown at initial computation for input '" + isolatedToString + "'";
         return new NoSuchElementException(message, cause);
     }
 
-    // Failure reporting can run under the result's monitor. It must not call user code.
-    private static String describeInput(Object input) {
+    // Failure reporting may hold the result's monitor. Avoid calling user code.
+    private static String isolateToString(Object input) {
         return switch (input) {
             case Integer index -> Integer.toString(index);
             case String key -> key;
@@ -940,24 +847,40 @@ final class LazyCollections {
     }
 
     private static InternalError cannotReachHere(FunctionHolder<?> functionHolder, Object input) {
-        return new InternalError("cannot reach here: " + functionHolder.function() + " for " + describeInput(input));
+        return new InternalError("cannot reach here: " + functionHolder.function() + " for " + isolateToString(input));
     }
+
+    private static void preventReentry(Object mutex, Object input) {
+        if (Thread.holdsLock(mutex)) {
+            throw new IllegalStateException("Recursive initialization of a lazy collection is illegal: " + isolateToString(input));
+        }
+    }
+
+    private static <T> void set(T[] array, int index, Object mutex, T newValue) {
+        assert Thread.holdsLock(mutex) : index + "didn't hold " + mutex;
+        // We know we hold the monitor here so plain semantic is enough
+        // This is an extra safety net to emulate a CAS op.
+        if (array[index] == null) {
+            UNSAFE.putReferenceRelease(array, Unsafe.ARRAY_OBJECT_BASE_OFFSET + Unsafe.ARRAY_OBJECT_INDEX_SCALE * (long) index, newValue);
+        }
+    }
+
 
     /**
      * This class is thread safe. Any thread can create and use an instance of this class at
-     * any time. Observing a null function after construction also observes the
-     * installations that brought the counter to zero.
+     * any time. The `function` field is only accessed if `counter` is positive so the setting
+     * of function to `null` is safe.
      *
      * @param <U> the underlying function type
      */
     @AOTSafeClassInitializer
-    private static class FunctionHolder<U> {
+    private static final class FunctionHolder<U> {
 
         private static final long COUNTER_OFFSET = UNSAFE.objectFieldOffset(FunctionHolder.class, "counter");
 
         // This field can only transition at most once from being set to a
         // non-null reference to being `null`. Once `null`, it is never read.
-        private volatile U function;
+        private U function;
         // Used reflectively via Unsafe
         private int counter;
 
@@ -993,28 +916,23 @@ final class LazyCollections {
 
     // Factories
 
-    static <E> List<E> ofLazyList(Lazy.Mode mode, int size, IntFunction<? extends E> function) {
-        return switch (mode) {
-            case NONE -> new IndexedLazyList<>(size,
-                    new PlainValues<>(size, size, (_, i) -> function.apply(i)));
-            case PUBLICATION -> new IndexedLazyList<>(size,
-                    new PublishingValues<>(size, size, (_, i) -> function.apply(i)));
-            case EXECUTION, INITIALIZATION -> new LazyList<>(mode, size, function);
-        };
+    static <E> List<E> ofLazyList(int size,
+                                         IntFunction<? extends E> computingFunction) {
+        return new LazyList<>(size, computingFunction);
     }
 
-    static <K, V> Map<K, V> ofLazyMap(Lazy.Mode mode, Set<K> keys,
-                                       Function<? super K, ? extends V> computingFunction) {
-        return new LazyMap<>(mode, keys, computingFunction);
+    static <K, V> Map<K, V> ofLazyMap(Set<K> keys,
+                                             Function<? super K, ? extends V> computingFunction) {
+        return new LazyMap<>(keys, computingFunction);
     }
 
-    static <E> Set<E> ofLazySet(Lazy.Mode mode, Set<? extends E> elementCandidates,
-                                Predicate<? super E> computingFunction) {
-        return new LazySet<>(mode, elementCandidates, computingFunction);
+    static <E> Set<E> ofLazySet(Set<? extends E> elementCandidates,
+                                       Predicate<? super E> computingFunction) {
+        return new LazySet<>(elementCandidates, computingFunction);
     }
 
     @SuppressWarnings("unchecked")
-    static <K, E extends Enum<E>, V> Map<K, V> ofLazyMapWithEnumKeys(Lazy.Mode mode, Set<K> keys,
+    static <K, E extends Enum<E>, V> Map<K, V> ofLazyMapWithEnumKeys(Set<K> keys,
                                                                      Function<? super K, ? extends V> computingFunction) {
         // The input set is not empty
         final Class<E> enumType = ((E) keys.iterator().next()).getDeclaringClass();
@@ -1029,8 +947,7 @@ final class LazyCollections {
         }
         final int backingSize = max - min + 1;
         final IntPredicate member = ImmutableBitSetPredicate.of(bitSet);
-        return (Map<K, V>) new LazyEnumMap<>(mode, (Set<E>) keys, enumType, min, backingSize, member,
-                (Function<E, V>) computingFunction);
+        return (Map<K, V>) new LazyEnumMap<>((Set<E>) keys, enumType, min, backingSize, member, (Function<E, V>) computingFunction);
     }
 
 }

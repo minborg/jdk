@@ -47,7 +47,11 @@ public class LazyConstantsIrTest {
                 .addTestClassesToBootClassPath()
                 .addFlags(
                         "--enable-preview",
-                        "-XX:+UnlockExperimentalVMOptions")
+                        "-XX:+UnlockExperimentalVMOptions",
+                        // Warmup can compile these shared accessors on their own. Keep
+                        // their reads visible to C2 when it compiles the test methods.
+                        "-XX:CompileCommand=inline,java.util.LazyCollections$IndexedLazyList::get",
+                        "-XX:CompileCommand=inline,java.util.LazyCollections$LazySet::contains")
                 .addCrossProductScenarios(
                         Set.of("-XX:+TieredCompilation", "-XX:-TieredCompilation"))
                 .setDefaultWarmup(5000)
