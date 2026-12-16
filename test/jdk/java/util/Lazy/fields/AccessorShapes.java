@@ -60,7 +60,7 @@ public class AccessorShapes {
     @Test
     void instanceFactoryUsesReceiverAndSharesStorage() {
         Function<Fields, String> computingFunction = Fields::compute;
-        var initializer = Lazy.ofField(PUBLICATION, Fields.class, String.class, "value", computingFunction);
+        var initializer = Lazy.ofField(Fields.class, String.class, "value", computingFunction);
         var other = Lazy.ofField(PUBLICATION,
                 Fields.class, String.class, "value", receiver -> fail("Already installed"));
 
@@ -84,6 +84,8 @@ public class AccessorShapes {
 
     @Test
     void publicShape() throws ReflectiveOperationException {
+        assertEquals(FieldInitializer.class, Lazy.class.getMethod("ofField",
+                Class.class, Class.class, String.class, Function.class).getReturnType());
         assertEquals(FieldInitializer.class, Lazy.class.getMethod("ofField", Lazy.Mode.class,
                 Class.class, Class.class, String.class, Function.class).getReturnType());
         assertFalse(Function.class.isAssignableFrom(FieldInitializer.class));

@@ -58,12 +58,46 @@ import jdk.internal.util.lazy.LazyFieldInitializerImpl;
  * </ul>
  * The <a href="doc-files/coll-reference.html#lazy-collections">collection reference</a>
  * describes how lazy collections and their views share cached results.
+ * <p>
+ * Here is an example where each {@code Component} caches its {@code Foo} in a lazy
+ * supplier between calls:
+ * {@snippet lang = java:
+ * class Component {
+ *
+ *     private final Supplier<Foo> fooSupplier = Lazy.ofSupplier(Foo::new);
+ *
+ *     Foo foo() {
+ *         return fooSupplier.get();
+ *     }
+ * }
+ * }
  *
  * <h2 id="fields">Field initializers</h2>
- * A field initializer returned by {@link #ofField(Mode, Class, Class, String, Function)
+ * A field initializer returned by {@link #ofField(Class, Class, String, Function)
  * ofField} reads a caller-owned field through its {@link FieldInitializer#get(Object)
  * get(receiver)} method, invoking the computing function on that receiver if necessary.
-
+ * <p>
+ * Each {@code Component} can instead cache its {@code Foo} directly in an
+ * instance field. All instances share a single field initializer.
+ * {@snippet lang = java:
+ * class Component {
+ *
+ *     private static final Lazy.FieldInitializer<Component, Foo> FOO =
+ *             Lazy.ofField(
+ *                     Component.class, // Receiver type
+ *                     Foo.class,       // Result type
+ *                     "foo",           // Field name
+ *                     _ -> new Foo()); // Computing function
+ *
+ *     @ReflectiveAccessOnly
+ *     private Foo foo;
+ *
+ *     Foo foo() {
+ *         return FOO.get(this);
+ *     }
+ * }
+ * }
+ * <p>
  * The field initializer examples show how to
  * {@linkplain FieldInitializer##field-composition follow one field to another},
  * {@linkplain FieldInitializer##field-array publish a fully initialized array}, and
@@ -73,10 +107,17 @@ import jdk.internal.util.lazy.LazyFieldInitializerImpl;
  * {@linkplain ##field-details Field initialization details}.
  *
  * <h2 id="policies">Computation modes</h2>
- * Each supplier or collection factory has an overload that accepts a computation
- * {@linkplain Mode mode}. The convenience overload uses {@link Mode#INITIALIZATION}.
+ * Each factory has an overload that accepts a computation {@linkplain Mode mode}.
+ * By default, suppliers and collections use {@link Mode#INITIALIZATION} and
+ * field initializers use {@link Mode#PUBLICATION}. In the examples above,
+ * the supplier invokes the {@code Foo} constructor at most once per component.
+ * With the field initializer, concurrent calls may construct several candidates
+ * for the same component, but only the first one installed is cached.
+ * <p>
  * Once a result is installed, all normally returning accesses requiring that
- * result use its installed value.
+ * result use its installed value. In {@link Mode#NONE}, this guarantee relies
+ * on the caller observing the {@linkplain ##thread-safety single-threaded access
+ * requirement}.
  * <p>
  * The modes offer progressively stronger guarantees for each result.
  * {@link Mode#NONE} provides caching for single-threaded use.
@@ -88,31 +129,41 @@ import jdk.internal.util.lazy.LazyFieldInitializerImpl;
  * <caption>Mode behavior for a single cached result</caption>
  * <thead>
  * <tr><th scope="col">Mode</th>
- *     <th scope="col">Computing function</th>
- *     <th scope="col">{@linkplain ##failures Failure}</th>
- *     <th scope="col">{@linkplain ##recursion Recursive access}</th>
- *     <th scope="col"><a href="#fields">Supported by {@code ofField}</a></th></tr>
+ *     <th scope="col">Atomic installation</th>
+ *     <th scope="col">Safe publication</th>
+ *     <th scope="col">Serialized computation</th>
+ *     <th scope="col">{@linkplain ##failures Permanent failures}</th>
+ *     <th scope="col">{@linkplain ##recursion Recursion detection}</th>
+ *     <th scope="col"><a href="#fields">Supports {@code ofField}</a></th></tr>
  * </thead>
  * <tbody>
  * <tr><th scope="row">{@link Mode#NONE NONE}</th>
- *     <td>Single-threaded access with plain reads and writes</td>
- *     <td>Propagated. Another access may retry while the result is uninitialized.</td>
- *     <td>Unchecked</td>
+ *     <td>No</td>
+ *     <td>No</td>
+ *     <td>No</td>
+ *     <td>No</td>
+ *     <td>No</td>
  *     <td>Yes</td></tr>
  * <tr><th scope="row">{@link Mode#PUBLICATION PUBLICATION}</th>
- *     <td>Calls may overlap. The first installed value wins.</td>
- *     <td>Propagated. Another access may retry while the result is uninitialized.</td>
- *     <td>Unchecked</td>
+ *     <td>Yes</td>
+ *     <td>Yes</td>
+ *     <td>No</td>
+ *     <td>No</td>
+ *     <td>No</td>
  *     <td>Yes</td></tr>
  * <tr><th scope="row">{@link Mode#EXECUTION EXECUTION}</th>
- *     <td>One computing thread at a time</td>
- *     <td>Propagated. Another access may retry while the result is uninitialized.</td>
- *     <td>Unchecked</td>
+ *     <td>Yes</td>
+ *     <td>Yes</td>
+ *     <td>Yes</td>
+ *     <td>No</td>
+ *     <td>No</td>
  *     <td>Yes</td></tr>
  * <tr><th scope="row">{@link Mode#INITIALIZATION INITIALIZATION}</th>
- *     <td>At most one call</td>
- *     <td>Recorded. Access throws {@link NoSuchElementException}.</td>
- *     <td>Throws {@link IllegalStateException}</td>
+ *     <td>Yes</td>
+ *     <td>Yes</td>
+ *     <td>Yes</td>
+ *     <td>Yes</td>
+ *     <td>Yes</td>
  *     <td>No</td></tr>
  * </tbody>
  * </table>
@@ -228,12 +279,12 @@ import jdk.internal.util.lazy.LazyFieldInitializerImpl;
  * on each receiver, including when they select an inherited field through different
  * receiver types. Each initializer checks that value against its own result type.
  * In {@link Mode#EXECUTION} mode, computing threads synchronize on the receiver,
- * even when initializing different fields. A {@link Mode#PUBLICATION} initializer
- * can race with a serialized initializer to install a value in the same field.
- * A serialized access that observes an installed value checks its type and
- * returns it without computing. The receiver's monitor is reentrant, so the
- * computing thread can initialize the same field through the same initializer
- * or another initializer.
+ * even when initializing different fields. An initializer using {@link Mode#PUBLICATION}
+ * can race with an initializer using {@link Mode#EXECUTION} to install a value
+ * in the same field. An {@code EXECUTION} initializer that observes an installed
+ * value checks its type and returns it without computing.
+ * The receiver's monitor is reentrant, so the computing thread can initialize
+ * the same field through the same initializer or another initializer.
  *
  * <h2 id="performance">Performance</h2>
  * Only results cached by a lazy supplier, list, set, or map are eligible for
@@ -245,8 +296,10 @@ import jdk.internal.util.lazy.LazyFieldInitializerImpl;
  * An initializer returned by {@link #ofField(Mode, Class, Class, String, Function)
  * ofField} reads the caller-owned field as an ordinary non-final field with the
  * access semantics of its mode, even when a {@code static final} field holds
- * the receiver. Clients that want to benefit from constant folding for caller owned
- * fields can use {@linkplain VarHandle#getStableAcquire(Object...)} directly.
+ * the receiver. Callers that manage initialization and publication themselves
+ * can use {@link VarHandle#getStableAcquire(Object...) getStableAcquire}
+ * to enable constant folding of caller-owned fields that satisfy the
+ * stable-read contract.
  *
  * <h2 id="miscellaneous">Miscellaneous</h2>
  * Each factory method in this class throws {@link NullPointerException} if any
@@ -604,6 +657,34 @@ public final class Lazy {
 
     /**
      * {@return an initializer that lazily computes and installs the value of
+     *          an instance field using {@link Mode#PUBLICATION}}
+     * Equivalent to {@link #ofField(Mode, Class, Class, String, Function)
+     * ofField(Mode.PUBLICATION, owner, resultType, fieldName, compute)}.
+     * The caller must have access to the field and the receiver type, as
+     * described in the explicit-mode overload.
+     * The computing function must tolerate repeated and concurrent execution
+     * and discarded candidates.
+     *
+     * @param owner the receiver type through which the field is selected
+     * @param resultType the type token used to check successful results
+     * @param fieldName the simple name of the field
+     * @param compute the function that computes a candidate from the receiver
+     * @param <T> the receiver type
+     * @param <R> the result type
+     * @throws IllegalCallerException if there is no caller frame
+     * @throws IllegalArgumentException if the field is missing, inaccessible,
+     *         static, final, null-restricted, improperly annotated, or incompatible
+     *         with the result token, or if the name is invalid
+     * @since 29
+     */
+    @CallerSensitive
+    public static <T, R> FieldInitializer<T, R> ofField(Class<T> owner, Class<? super R> resultType,
+                                                       String fieldName, Function<? super T, ? extends R> compute) {
+        return ofField(owner, resultType, fieldName, compute, Reflection.getCallerClass());
+    }
+
+    /**
+     * {@return an initializer that lazily computes and installs the value of
      *          an instance field}
      * The supported modes are {@link Mode#NONE}, {@link Mode#PUBLICATION}, and
      * {@link Mode#EXECUTION}.
@@ -711,8 +792,15 @@ public final class Lazy {
         return ofField(mode, owner, resultType, fieldName, compute, Reflection.getCallerClass());
     }
 
-    // Reflection and method handles look for this adapter in the class that
-    // declares ofField so they can pass the exact caller for protected access checks.
+    // Reflection and method handles look for a matching adapter for each overload
+    // in the declaring class to pass the exact caller for protected access checks.
+    @CallerSensitiveAdapter
+    private static <T, R> FieldInitializer<T, R> ofField(Class<T> owner, Class<? super R> resultType,
+                                                        String fieldName, Function<? super T, ? extends R> compute,
+                                                        Class<?> caller) {
+        return ofField(Mode.PUBLICATION, owner, resultType, fieldName, compute, caller);
+    }
+
     @CallerSensitiveAdapter
     private static <T, R> FieldInitializer<T, R> ofField(Mode mode, Class<T> owner,
                                                         Class<? super R> resultType, String fieldName,

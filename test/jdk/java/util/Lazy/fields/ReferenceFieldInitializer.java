@@ -47,6 +47,8 @@ import java.util.function.Function;
 
 import jdk.test.lib.Utils;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import support.ProtectedHolder;
 
 import static java.util.Lazy.Mode.PUBLICATION;
@@ -72,29 +74,37 @@ public class ReferenceFieldInitializer {
     value record Tag(int value) {}
 
     static class Child extends ProtectedHolder {
+        static final FieldInitializer<ProtectedHolder, String> DEFAULT_TEXT =
+                Lazy.ofField(ProtectedHolder.class, String.class, "text", COMPUTE_TEXT);
         static final FieldInitializer<ProtectedHolder, String> TEXT =
                 Lazy.ofField(PUBLICATION, ProtectedHolder.class, String.class, "text", COMPUTE_TEXT);
 
         @SuppressWarnings("unchecked")
-        static FieldInitializer<ProtectedHolder, String> reflectiveInitializer() throws ReflectiveOperationException {
-            return (FieldInitializer<ProtectedHolder, String>) fieldFactory().invoke(null,
-                    PUBLICATION, ProtectedHolder.class, String.class, "text", COMPUTE_TEXT);
+        static FieldInitializer<ProtectedHolder, String> reflectiveInitializer(Method factory, Object... args)
+                throws ReflectiveOperationException {
+            return (FieldInitializer<ProtectedHolder, String>) factory.invoke(null, args);
         }
 
-        static MethodHandle factoryHandle() throws ReflectiveOperationException {
-            return MethodHandles.lookup().unreflect(fieldFactory());
+        static MethodHandle factoryHandle(Method factory) throws IllegalAccessException {
+            return MethodHandles.lookup().unreflect(factory);
         }
     }
 
-    private static Method fieldFactory() throws NoSuchMethodException {
-        return Lazy.class.getMethod("ofField", Lazy.Mode.class, Class.class, Class.class,
-                String.class, Function.class);
+    private static Method fieldFactory(boolean explicitMode) throws NoSuchMethodException {
+        return explicitMode
+                ? Lazy.class.getMethod("ofField", Lazy.Mode.class, Class.class, Class.class, String.class, Function.class)
+                : Lazy.class.getMethod("ofField", Class.class, Class.class, String.class, Function.class);
     }
 
     @SuppressWarnings("unchecked")
-    private static FieldInitializer<ProtectedHolder, String> invokeFactory(MethodHandle handle) throws Throwable {
+    private static FieldInitializer<ProtectedHolder, String> invokeFactory(MethodHandle handle, boolean explicitMode)
+            throws Throwable {
+        if (explicitMode) {
+            return (FieldInitializer<ProtectedHolder, String>) handle.invokeExact(
+                    PUBLICATION, ProtectedHolder.class, String.class, "text", COMPUTE_TEXT);
+        }
         return (FieldInitializer<ProtectedHolder, String>) handle.invokeExact(
-                PUBLICATION, ProtectedHolder.class, String.class, "text", COMPUTE_TEXT);
+                ProtectedHolder.class, String.class, "text", COMPUTE_TEXT);
     }
 
     private static void checkProtectedReceiver(FieldInitializer<ProtectedHolder, String> initializer) {
@@ -104,25 +114,33 @@ public class ReferenceFieldInitializer {
 
     @Test
     void protectedReceiverIsCheckedBeforeReadingStorage() {
+        checkProtectedReceiver(Child.DEFAULT_TEXT);
         checkProtectedReceiver(Child.TEXT);
+        assertThrows(IllegalArgumentException.class,
+                () -> Lazy.ofField(ProtectedHolder.class, String.class, "text", COMPUTE_TEXT));
     }
 
-    @Test
-    void protectedFieldUsesReflectiveCaller() throws ReflectiveOperationException {
-        checkProtectedReceiver(Child.reflectiveInitializer());
-        var factory = fieldFactory();
-        var denied = assertThrows(InvocationTargetException.class, () -> factory.invoke(null,
-                PUBLICATION, ProtectedHolder.class, String.class, "text", COMPUTE_TEXT));
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void protectedFieldUsesReflectiveCaller(boolean explicitMode) throws ReflectiveOperationException {
+        var factory = fieldFactory(explicitMode);
+        Object[] args = explicitMode
+                ? new Object[] { PUBLICATION, ProtectedHolder.class, String.class, "text", COMPUTE_TEXT }
+                : new Object[] { ProtectedHolder.class, String.class, "text", COMPUTE_TEXT };
+        checkProtectedReceiver(Child.reflectiveInitializer(factory, args));
+        var denied = assertThrows(InvocationTargetException.class, () -> factory.invoke(null, args));
         assertInstanceOf(IllegalArgumentException.class, denied.getCause());
         assertThrows(IllegalArgumentException.class, () -> factory.invoke(null, PUBLICATION));
     }
 
-    @Test
-    void protectedFieldUsesMethodHandleLookupClass() throws Throwable {
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void protectedFieldUsesMethodHandleLookupClass(boolean explicitMode) throws Throwable {
         // The lookup in Child supplies access even when another class invokes the handle.
-        checkProtectedReceiver(invokeFactory(Child.factoryHandle()));
-        var denied = MethodHandles.lookup().unreflect(fieldFactory());
-        assertThrows(IllegalArgumentException.class, () -> invokeFactory(denied));
+        var factory = fieldFactory(explicitMode);
+        checkProtectedReceiver(invokeFactory(Child.factoryHandle(factory), explicitMode));
+        var denied = MethodHandles.lookup().unreflect(factory);
+        assertThrows(IllegalArgumentException.class, () -> invokeFactory(denied, explicitMode));
     }
 
     @Test
@@ -144,17 +162,20 @@ public class ReferenceFieldInitializer {
         assertThrows(ClassCastException.class, () -> raw.get(new Object()));
     }
 
-    @Test
-    void failedOrInvalidCandidateLeavesFieldAvailableForRetry() {
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void failedOrInvalidCandidateLeavesFieldAvailableForRetry(boolean explicitMode) {
         var candidate = new AtomicReference<>();
-        var initializer = Lazy.ofField(PUBLICATION,
-                Holder.class, Object.class, "text", holder -> {
-                    var value = candidate.get();
-                    if (value instanceof RuntimeException ex) {
-                        throw ex;
-                    }
-                    return value;
-                });
+        Function<Holder, Object> compute = holder -> {
+            var value = candidate.get();
+            if (value instanceof RuntimeException ex) {
+                throw ex;
+            }
+            return value;
+        };
+        var initializer = explicitMode
+                ? Lazy.ofField(PUBLICATION, Holder.class, Object.class, "text", compute)
+                : Lazy.ofField(Holder.class, Object.class, "text", compute);
         var receiver = new Holder();
         var failure = new IllegalStateException();
         candidate.set(failure);
@@ -169,21 +190,25 @@ public class ReferenceFieldInitializer {
         assertEquals("retry", initializer.get(receiver));
     }
 
-    @Test
-    void concurrentCandidatesReturnTheSamePublishedArray() throws Exception {
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void concurrentCandidatesReturnTheSamePublishedArray(boolean explicitMode) throws Exception {
         var computing = new CountDownLatch(2);
         var candidates = new AtomicInteger();
-        var initializer = Lazy.ofField(PUBLICATION,
-                Holder.class, int[].class, "payload", holder -> {
-                    rendezvous(computing);
-                    return new int[] { candidates.incrementAndGet() };
-                });
+        Function<Holder, int[]> compute = holder -> {
+            rendezvous(computing);
+            return new int[] { candidates.incrementAndGet() };
+        };
+        var initializer = explicitMode
+                ? Lazy.ofField(PUBLICATION, Holder.class, int[].class, "payload", compute)
+                : Lazy.ofField(Holder.class, int[].class, "payload", compute);
         var receiver = new Holder();
         try (var pool = Executors.newFixedThreadPool(2)) {
             var first = pool.submit(() -> computeAndCheck(initializer, receiver));
             var second = pool.submit(() -> computeAndCheck(initializer, receiver));
             assertSame(first.get(), second.get());
             assertSame(first.get(), initializer.get(receiver));
+            assertEquals(2, candidates.get());
         }
     }
 
