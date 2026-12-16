@@ -23,75 +23,83 @@
 
 /*
  * @test
- * @summary Uncoordinated initialization preserves reentrant installations and
- *          supports an externally ordered handoff of reference fields
+ * @summary Check reentrant installation and receiver confinement for reference fields in NONE mode
  * @enablePreview
- * @modules java.base/jdk.internal.util.lazy
- * @run junit UncoordinatedReferenceField
+ * @run junit PlainReferenceField
  */
 
 import java.lang.invoke.ReflectiveAccessOnly;
+import java.util.Lazy;
+import java.util.Lazy.FieldInitializer;
 import java.util.concurrent.Executors;
 import java.util.function.Supplier;
 
-import jdk.internal.util.lazy.UncoordinatedFieldInitializer;
 import org.junit.jupiter.api.Test;
 
+import static java.util.Lazy.Mode.NONE;
 import static org.junit.jupiter.api.Assertions.*;
 
-class UncoordinatedReferenceField {
+class PlainReferenceField {
     @ReflectiveAccessOnly
     private String text;
 
-    private static final UncoordinatedFieldInitializer<UncoordinatedReferenceField, String> CACHED =
-            UncoordinatedFieldInitializer.of(UncoordinatedReferenceField.class,
-                    String.class, "text", receiver -> fail("Already installed"));
+    private static final FieldInitializer<PlainReferenceField, String> CACHED =
+            Lazy.ofField(NONE, PlainReferenceField.class, String.class, "text",
+                    _ -> fail("Already installed"));
 
     private String read(Supplier<String> supplier) {
-        var initializer = UncoordinatedFieldInitializer.of(UncoordinatedReferenceField.class,
-                String.class, "text", receiver -> supplier.get());
-        return initializer.getOrComputeUncoordinated(this);
+        var initializer = Lazy.ofField(NONE, PlainReferenceField.class, String.class, "text",
+                _ -> supplier.get());
+        return initializer.get(this);
     }
 
     @Test
     void reentrantInstallationWins() {
-        var receiver = new UncoordinatedReferenceField();
+        var receiver = new PlainReferenceField();
         var outer = receiver.read(() -> {
             assertEquals("inner", receiver.read(() -> "inner"));
             return "outer";
         });
         assertEquals("inner", outer);
-        assertSame(outer, CACHED.getOrComputeUncoordinated(receiver));
+        assertSame(outer, CACHED.get(receiver));
     }
 
     @Test
     void failedOuterComputationPreservesInnerInstallation() {
-        var receiver = new UncoordinatedReferenceField();
+        var receiver = new PlainReferenceField();
         var failure = new IllegalStateException();
         assertSame(failure, assertThrows(IllegalStateException.class, () -> receiver.read(() -> {
             receiver.read(() -> "inner");
             throw failure;
         })));
-        assertEquals("inner", CACHED.getOrComputeUncoordinated(receiver));
+        assertEquals("inner", CACHED.get(receiver));
     }
 
     @Test
     @SuppressWarnings({"rawtypes", "unchecked"})
     void validatesReceiver() {
-        UncoordinatedFieldInitializer raw = CACHED;
-        assertThrows(NullPointerException.class, () -> raw.getOrComputeUncoordinated(null));
-        assertThrows(ClassCastException.class, () -> raw.getOrComputeUncoordinated(new Object()));
+        FieldInitializer raw = CACHED;
+        assertThrows(NullPointerException.class, () -> raw.get(null));
+        assertThrows(ClassCastException.class, () -> raw.get(new Object()));
+        assertThrows(NullPointerException.class, () -> read(() -> null));
         assertEquals("value", read(() -> "value"));
-        assertEquals("value", raw.getOrComputeUncoordinated(this));
+        assertEquals("value", raw.get(this));
     }
 
     @Test
-    void orderedHandoffReusesInstallation() throws Exception {
-        var receiver = new UncoordinatedReferenceField();
-        assertThrows(NullPointerException.class, () -> receiver.read(() -> null));
+    void sharedInitializerWithConfinedReceivers() throws Exception {
+        var initializer = Lazy.ofField(NONE, PlainReferenceField.class, String.class, "text",
+                _ -> new String("value"));
         try (var pool = Executors.newSingleThreadExecutor()) {
-            var installed = pool.submit(() -> receiver.read(() -> new String("worker"))).get();
-            assertSame(installed, CACHED.getOrComputeUncoordinated(receiver));
+            var installed = pool.submit(() -> {
+                var other = new PlainReferenceField();
+                var value = initializer.get(other);
+                assertSame(value, CACHED.get(other));
+                return value;
+            });
+            var value = initializer.get(this);
+            assertSame(value, CACHED.get(this));
+            assertNotSame(value, installed.get());
         }
     }
 
@@ -102,9 +110,8 @@ class UncoordinatedReferenceField {
 
     @Test
     void nullableValueClassStorage() {
-        var initializer = UncoordinatedFieldInitializer.of(UncoordinatedReferenceField.class,
-                Tag.class, "tag", receiver -> new Tag(7));
-        assertEquals(new Tag(7), initializer.getOrComputeUncoordinated(this));
-        assertEquals(new Tag(7), initializer.getOrComputeUncoordinated(this));
+        var initializer = Lazy.ofField(NONE, PlainReferenceField.class, Tag.class, "tag", _ -> new Tag(7));
+        assertEquals(new Tag(7), initializer.get(this));
+        assertEquals(new Tag(7), initializer.get(this));
     }
 }

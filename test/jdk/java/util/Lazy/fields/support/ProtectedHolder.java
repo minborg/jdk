@@ -28,4 +28,7 @@ import java.lang.invoke.ReflectiveAccessOnly;
 public class ProtectedHolder {
     @ReflectiveAccessOnly
     protected String text;
+
+    @ReflectiveAccessOnly
+    protected int count;
 }

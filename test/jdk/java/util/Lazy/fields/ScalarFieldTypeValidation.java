@@ -23,7 +23,7 @@
 
 /*
  * @test
- * @summary Lazy scalar field initializers check the result token against the declared field type
+ * @summary Check field result types, primitive specialization, and reentrant installation
  * @enablePreview
  * @compile -Xlint:unchecked -Werror ScalarFieldTypeValidation.java
  * @run junit ScalarFieldTypeValidation
@@ -33,14 +33,21 @@ import java.lang.classfile.Attribute;
 import java.lang.invoke.ReflectiveAccessOnly;
 import java.util.Lazy;
 import java.util.Lazy.FieldInitializer;
+import java.util.Lazy.Mode;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.stream.Stream;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.MethodSource;
 
+import static java.util.Lazy.Mode.EXECUTION;
 import static java.util.Lazy.Mode.NONE;
 import static java.util.Lazy.Mode.PUBLICATION;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
 public class ScalarFieldTypeValidation {
@@ -59,37 +66,43 @@ public class ScalarFieldTypeValidation {
     }
 
     @Test
-    void exactPrimitiveAndWrapperTokens() {
-        for (Class<?> token : List.of(long.class, Long.class)) {
-            checkPrimitiveField(token, UnsupportedOperationException.class);
-        }
-    }
-
-    @Test
     void incompatiblePrimitiveTokens() {
         for (Class<?> token : List.of(Number.class, Object.class, int.class, Integer.class)) {
-            checkPrimitiveField(token, IllegalArgumentException.class);
+            assertThrows(IllegalArgumentException.class, () -> Lazy.ofField(PUBLICATION,
+                    Fields.class, token, "value", _ -> unexpectedComputation()),
+                    token.getTypeName());
         }
     }
 
-    @Test
-    void plainInitializationOfEveryPrimitive() {
-        checkPlainPrimitive(boolean.class, "flag", false, true);
-        checkPlainPrimitive(byte.class, "octet", (byte) 0, (byte) -1);
-        checkPlainPrimitive(char.class, "character", (char) 0, 'x');
-        checkPlainPrimitive(short.class, "small", (short) 0, (short) -1234);
-        checkPlainPrimitive(int.class, "integer", 0, Integer.MAX_VALUE);
-        checkPlainPrimitive(long.class, "value", 0L, Long.MIN_VALUE);
-        checkPlainPrimitive(float.class, "single", 0.0f, -0.0f);
-        checkPlainPrimitive(double.class, "decimal", 0.0d, -0.0d);
+    static Stream<Arguments> primitives() {
+        return Stream.of(NONE, PUBLICATION, EXECUTION).flatMap(mode -> Stream.of(
+                Arguments.of(mode, boolean.class, "flag", false, true, true),
+                Arguments.of(mode, byte.class, "octet", (byte) 0, (byte) -1, (byte) 2),
+                Arguments.of(mode, char.class, "character", (char) 0, 'x', 'y'),
+                Arguments.of(mode, short.class, "small", (short) 0, (short) -1234, (short) 2),
+                Arguments.of(mode, int.class, "integer", 0, Integer.MAX_VALUE, 2),
+                Arguments.of(mode, long.class, "value", 0L, Long.MIN_VALUE, 2L),
+                Arguments.of(mode, float.class, "single", 0.0f, -0.0f, Float.NaN),
+                Arguments.of(mode, double.class, "decimal", 0.0d, -0.0d, Double.NaN)));
     }
 
-    @SuppressWarnings("unchecked") // Pass candidates through an erased result type to exercise the runtime checks.
-    private static void checkPlainPrimitive(Class<?> type, String field, Object zero, Object value) {
+    @ParameterizedTest
+    @MethodSource("primitives")
+    @SuppressWarnings("unchecked") // Exercise runtime candidate checks through an erased result type.
+    void primitiveValidationAndRetry(Mode mode, Class<?> type, String field,
+                                     Object zero, Object value, Object other) {
+        String name = type.getName();
+        String suffix = Character.toUpperCase(name.charAt(0)) + name.substring(1);
+        String expected = mode == NONE ? "Plain" + suffix + "PrimitiveFieldInitializer"
+                                       : suffix + "FieldInitializer";
         for (Class<?> token : List.of(type, value.getClass())) {
             var candidate = new AtomicReference<>();
             var receiver = new Fields();
-            var initializer = Lazy.ofField(NONE, Fields.class, (Class<Object>) token, field, _ -> candidate.get());
+            var initializer = Lazy.ofField(mode, Fields.class, (Class<Object>) token, field, r -> {
+                assertEquals(mode == EXECUTION, Thread.holdsLock(r));
+                return candidate.get();
+            });
+            assertEquals("jdk.internal.util.lazy." + expected, initializer.getClass().getName());
             assertThrows(NullPointerException.class, () -> initializer.get(receiver));
             candidate.set(type == int.class ? Long.valueOf(1) : (Object) Integer.valueOf(1));
             assertThrows(ClassCastException.class, () -> initializer.get(receiver));
@@ -97,15 +110,46 @@ public class ScalarFieldTypeValidation {
             assertThrows(IllegalArgumentException.class, () -> initializer.get(receiver));
             candidate.set(value);
             assertEquals(value, initializer.get(receiver));
-            candidate.set(null);
+            candidate.set(other);
             assertEquals(value, initializer.get(receiver));
+            var second = new Fields();
+            assertEquals(other, initializer.get(second));
+            candidate.set(null);
+            assertEquals(other, initializer.get(second));
         }
     }
 
-    private static void checkPrimitiveField(Class<?> token, Class<? extends Exception> expected) {
-        assertThrows(expected, () -> Lazy.ofField(PUBLICATION,
-                Fields.class, token, "value", _ -> unexpectedComputation()),
-                token.getTypeName());
+    @ParameterizedTest
+    @MethodSource("primitives")
+    void nestedInstallationWins(Mode mode, Class<Object> type, String field,
+                                Object zero, Object installed, Object discarded) {
+        var inner = Lazy.ofField(mode, Fields.class, type, field, _ -> installed);
+        var outer = Lazy.ofField(mode, Fields.class, type, field, receiver -> {
+            assertEquals(installed, inner.get(receiver));
+            return discarded;
+        });
+        // In particular, a negative zero witness means the exchange lost.
+        var receiver = new Fields();
+        assertEquals(installed, outer.get(receiver));
+        assertEquals(installed, outer.get(receiver));
+
+        // Candidate validation still applies after a nested installation.
+        var invalid = Lazy.ofField(mode, Fields.class, type, field, r -> {
+            assertEquals(installed, inner.get(r));
+            return zero;
+        });
+        var another = new Fields();
+        assertThrows(IllegalArgumentException.class, () -> invalid.get(another));
+        assertEquals(installed, invalid.get(another));
+
+        var failure = new RuntimeException();
+        var failing = Lazy.ofField(mode, Fields.class, type, field, r -> {
+            assertEquals(installed, inner.get(r));
+            throw failure;
+        });
+        var fresh = new Fields();
+        assertSame(failure, assertThrows(RuntimeException.class, () -> failing.get(fresh)));
+        assertEquals(installed, failing.get(fresh));
     }
 
     @Test

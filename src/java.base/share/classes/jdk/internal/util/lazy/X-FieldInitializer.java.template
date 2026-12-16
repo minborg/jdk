@@ -1,0 +1,95 @@
+/*
+ * Copyright (c) 2026, Oracle and/or its affiliates. All rights reserved.
+ * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
+ *
+ * This code is free software; you can redistribute it and/or modify it
+ * under the terms of the GNU General Public License version 2 only, as
+ * published by the Free Software Foundation.  Oracle designates this
+ * particular file as subject to the "Classpath" exception as provided
+ * by Oracle in the LICENSE file that accompanied this code.
+ *
+ * This code is distributed in the hope that it will be useful, but WITHOUT
+ * ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or
+ * FITNESS FOR A PARTICULAR PURPOSE.  See the GNU General Public License
+ * version 2 for more details (a copy is included in the LICENSE file that
+ * accompanied this code).
+ *
+ * You should have received a copy of the GNU General Public License version
+ * 2 along with this work; if not, write to the Free Software Foundation,
+ * Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301 USA.
+ *
+ * Please contact Oracle, 500 Oracle Parkway, Redwood Shores, CA 94065 USA
+ * or visit www.oracle.com if you need additional information or have any
+ * questions.
+ */
+
+package jdk.internal.util.lazy;
+
+import java.lang.reflect.Field;
+import java.util.Lazy.Mode;
+import java.util.function.Function;
+
+import jdk.internal.vm.annotation.ForceInline;
+import jdk.internal.vm.annotation.TrustFinalFields;
+
+import static jdk.internal.util.lazy.LazyFieldInitializerImpl.U;
+
+#warn
+
+// PUBLICATION and EXECUTION share the same acquire read and atomic installation.
+@TrustFinalFields
+final class $Type$FieldInitializer<T, R>
+        extends LazyFieldInitializerImpl.AbstractFieldInitializer<T, R> {
+    private final Mode mode;
+    private static final $type$ DEFAULT = {#if[boolean]?false:0};
+
+    @ForceInline
+    private static boolean isDefault($type$ value) {
+#if[floatingPointType]
+        // Negative zero is a valid installed value.
+        return $toBits$(value) == 0;
+#else[floatingPointType]
+        return value == DEFAULT;
+#end[floatingPointType]
+    }
+
+    $Type$FieldInitializer(Field field, Mode mode, Class<T> receiverType,
+            Function<? super T, ? extends R> computingFunction) {
+        super(field, receiverType, computingFunction);
+        this.mode = mode;
+    }
+
+    @Override
+    @ForceInline
+    @SuppressWarnings("unchecked") // Both accepted result tokens represent $Wrapper$.
+    public R get(T receiver) {
+        $type$ value = U.get$Type$Acquire(checkedReceiver(receiver), offset);
+        if (isDefault(value)) {
+            value = onMiss(receiver);
+        }
+        // Box after the paths merge so an unboxing caller can eliminate the
+        // allocation even when onMiss is not inlined.
+        return (R) $Wrapper$.valueOf(value);
+    }
+
+    private $type$ onMiss(T receiver) {
+        if (mode == Mode.PUBLICATION) {
+            return computeAndInstall(receiver);
+        }
+        synchronized (receiver) {
+            $type$ value = U.get$Type$Acquire(receiver, offset);
+            return isDefault(value) ? computeAndInstall(receiver) : value;
+        }
+    }
+
+    private $type$ computeAndInstall(T receiver) {
+        $type$ candidate = ($Wrapper$) computingFunction.apply(receiver);
+        if (isDefault(candidate)) {
+            throw illegalResult();
+        }
+        // A nested computation or a racing initializer may have installed a value.
+        $type$ witness = U.compareAndExchange$Type$Release(receiver, offset, DEFAULT, candidate);
+        // The release exchange's witness has only plain-read effects.
+        return isDefault(witness) ? candidate : U.get$Type$Acquire(receiver, offset);
+    }
+}

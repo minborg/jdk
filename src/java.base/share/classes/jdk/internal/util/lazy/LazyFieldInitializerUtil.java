@@ -64,19 +64,19 @@ final class LazyFieldInitializerUtil {
                 || declaredType.isAssignableFrom(token));
     }
 
-    static void checkFieldNotFinal(Field field) {
+    private static void checkFieldNotFinal(Field field) {
         if (Modifier.isFinal(field.getModifiers())) {
             throw new IllegalArgumentException("Field " + field.getName() + " is final");
         }
     }
 
-    static void checkFieldNotNullRestricted(Field field) {
+    private static void checkFieldNotNullRestricted(Field field) {
         if (ValueClass.isNullRestrictedField(field)) {
             throw new IllegalArgumentException("Field " + field.getName() + " is null-restricted");
         }
     }
 
-    static void checkFieldReflectiveAccessOnly(Field field) {
+    private static void checkFieldReflectiveAccessOnly(Field field) {
         ReflectiveAccessOnly annotation = field.getDeclaredAnnotation(ReflectiveAccessOnly.class);
         if (annotation == null || annotation.value() == Scope.ELEMENTS) {
             throw new IllegalArgumentException("@ReflectiveAccessOnly must reserve the field " + field.getName());
@@ -91,6 +91,14 @@ final class LazyFieldInitializerUtil {
             throw new IllegalArgumentException("Access not allowed to type " + type.getName()
                     + " from " + caller.getName());
         }
+    }
+
+    static boolean requiresProtectedReceiverCheck(Class<?> caller, Class<?> owner, Field field) {
+        // The owner check already enforces the caller constraint for the caller
+        // itself and its subclasses.
+        return Modifier.isProtected(field.getModifiers())
+                && !VerifyAccess.isSamePackage(caller, field.getDeclaringClass())
+                && !caller.isAssignableFrom(owner);
     }
 
     static Field findField(Class<?> caller, Class<?> owner, Class<?> resultType, String name) {
@@ -117,6 +125,9 @@ final class LazyFieldInitializerUtil {
                 if (Modifier.isStatic(modifiers)) {
                     throw new IllegalArgumentException("Field " + name + " is static");
                 }
+                checkFieldNotFinal(field);
+                checkFieldReflectiveAccessOnly(field);
+                checkFieldNotNullRestricted(field);
                 return field;
             } catch (NoSuchFieldException e) {
                 missing = e;

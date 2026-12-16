@@ -48,12 +48,14 @@ import java.util.function.Function;
 import jdk.test.lib.Utils;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import support.ProtectedHolder;
 
 import static java.util.Lazy.Mode.PUBLICATION;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertNotSame;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -76,8 +78,13 @@ public class ReferenceFieldInitializer {
     static class Child extends ProtectedHolder {
         static final FieldInitializer<ProtectedHolder, String> DEFAULT_TEXT =
                 Lazy.ofField(ProtectedHolder.class, String.class, "text", COMPUTE_TEXT);
-        static final FieldInitializer<ProtectedHolder, String> TEXT =
-                Lazy.ofField(PUBLICATION, ProtectedHolder.class, String.class, "text", COMPUTE_TEXT);
+        static FieldInitializer<ProtectedHolder, String> textInitializer(Lazy.Mode mode) {
+            return Lazy.ofField(mode, ProtectedHolder.class, String.class, "text", COMPUTE_TEXT);
+        }
+
+        static FieldInitializer<Child, String> ownTextInitializer(Lazy.Mode mode) {
+            return Lazy.ofField(mode, Child.class, String.class, "text", COMPUTE_TEXT);
+        }
 
         @SuppressWarnings("unchecked")
         static FieldInitializer<ProtectedHolder, String> reflectiveInitializer(Method factory, Object... args)
@@ -108,14 +115,26 @@ public class ReferenceFieldInitializer {
     }
 
     private static void checkProtectedReceiver(FieldInitializer<ProtectedHolder, String> initializer) {
+        assertThrows(NullPointerException.class, () -> initializer.get(null));
         assertThrows(ClassCastException.class, () -> initializer.get(new ProtectedHolder()));
-        assertEquals("value", initializer.get(new Child()));
+        var child = new Child();
+        assertEquals("value", initializer.get(child));
+        assertEquals("value", initializer.get(child));
     }
 
     @Test
     void protectedReceiverIsCheckedBeforeReadingStorage() {
         checkProtectedReceiver(Child.DEFAULT_TEXT);
-        checkProtectedReceiver(Child.TEXT);
+        for (var mode : new Lazy.Mode[] { Lazy.Mode.NONE, PUBLICATION, Lazy.Mode.EXECUTION }) {
+            var broad = Child.textInitializer(mode);
+            checkProtectedReceiver(broad);
+            // When the owner is the caller, the ordinary owner check suffices.
+            var own = Child.ownTextInitializer(mode);
+            var direct = Lazy.ofField(mode, Holder.class, String.class, "text", _ -> "value");
+            assertSame(direct.getClass(), own.getClass());
+            assertNotSame(direct.getClass(), broad.getClass());
+            assertEquals("value", own.get(new Child()));
+        }
         assertThrows(IllegalArgumentException.class,
                 () -> Lazy.ofField(ProtectedHolder.class, String.class, "text", COMPUTE_TEXT));
     }
@@ -212,14 +231,15 @@ public class ReferenceFieldInitializer {
         }
     }
 
-    @Test
-    void independentInitializersPublishOneValueClassCandidate() throws Exception {
+    @ParameterizedTest
+    @EnumSource(value = Lazy.Mode.class, names = {"PUBLICATION", "EXECUTION"})
+    void independentInitializersPublishOneValueClassCandidate(Lazy.Mode mode) throws Exception {
         var computing = new CountDownLatch(2);
         var first = Lazy.ofField(PUBLICATION, Holder.class, Tag.class, "tag", holder -> {
             rendezvous(computing);
             return new Tag(1);
         });
-        var second = Lazy.ofField(PUBLICATION, Holder.class, Tag.class, "tag", holder -> {
+        var second = Lazy.ofField(mode, Holder.class, Tag.class, "tag", holder -> {
             rendezvous(computing);
             return new Tag(2);
         });

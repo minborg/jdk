@@ -86,6 +86,23 @@ public class SerializedComputation {
     }
 
     @Test
+    void primitiveWaiterRechecksAfterAcquiringMonitor() throws Exception {
+        var cell = new Cell();
+        var waiting = Lazy.ofField(EXECUTION, Cell.class, int.class, "number",
+                _ -> fail("The value was installed while waiting for the monitor"));
+        var publisher = Lazy.ofField(PUBLICATION, Cell.class, int.class, "number", _ -> 1234);
+        var result = new FutureTask<>(() -> waiting.get(cell));
+        synchronized (cell) {
+            var thread = Thread.ofPlatform().daemon().start(result);
+            assertTrue(Utils.waitForCondition(
+                    () -> thread.getState() == Thread.State.BLOCKED || result.isDone(), TIMEOUT));
+            assertFalse(result.isDone());
+            assertEquals(1234, publisher.get(cell));
+        }
+        assertEquals(1234, result.get(TIMEOUT, TimeUnit.MILLISECONDS));
+    }
+
+    @Test
     void waiterObservesFirstInstallationAcrossInitializers() throws Exception {
         var receiver = new Child();
         var entered = new CountDownLatch(1);

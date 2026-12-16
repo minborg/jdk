@@ -1,0 +1,61 @@
+#
+# Copyright (c) 2026, Oracle and/or its affiliates. All rights reserved.
+# DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
+#
+# This code is free software; you can redistribute it and/or modify it
+# under the terms of the GNU General Public License version 2 only, as
+# published by the Free Software Foundation.  Oracle designates this
+# particular file as subject to the "Classpath" exception as provided
+# by Oracle in the LICENSE file that accompanied this code.
+#
+# This code is distributed in the hope that it will be useful, but WITHOUT
+# ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or
+# FITNESS FOR A PARTICULAR PURPOSE.  See the GNU General Public License
+# version 2 for more details (a copy is included in the LICENSE file that
+# accompanied this code).
+#
+# You should have received a copy of the GNU General Public License version
+# 2 along with this work; if not, write to the Free Software Foundation,
+# Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301 USA.
+#
+# Please contact Oracle, 500 Oracle Parkway, Redwood Shores, CA 94065 USA
+# or visit www.oracle.com if you need additional information or have any
+# questions.
+#
+
+include MakeIncludeStart.gmk
+ifeq ($(INCLUDE), true)
+
+################################################################################
+
+LAZY_INPUT_DIR := $(MODULE_SRC)/share/classes/jdk/internal/util/lazy
+LAZY_OUTPUT_DIR := $(SUPPORT_OUTPUTDIR)/gensrc/java.base/jdk/internal/util/lazy
+
+# $1: primitive type
+# $2: template name
+# $3: generated class name
+define GenerateLazyFieldInitializer
+  $$(eval $$(call SetupStreamPreProcessing, GEN_LAZY_$3, \
+      SOURCE_FILE := $$(LAZY_INPUT_DIR)/$2.java.template, \
+      OUTPUT_FILE := $$(LAZY_OUTPUT_DIR)/$3.java, \
+      INFO := Generating $3, \
+      SUBST_EMPTY_LINES := false, \
+      KEYS := $1 $$(call Conv, $1, category), \
+      REPLACEMENTS := \
+          type=$1 \
+          Type=$$(call Conv, $1, Type) \
+          Wrapper=$$(call Conv, $1, Fulltype) \
+          toBits=$$(call Conv, $1, toBits), \
+  ))
+  TARGETS += $$(GEN_LAZY_$3)
+endef
+
+$(foreach t, $(PRIMITIVE_TYPES), \
+  $(eval $(call GenerateLazyFieldInitializer,$t,X-PlainPrimitiveFieldInitializer,Plain$(call Conv,$t,Type)PrimitiveFieldInitializer)) \
+  $(eval $(call GenerateLazyFieldInitializer,$t,X-FieldInitializer,$(call Conv,$t,Type)FieldInitializer)) \
+)
+
+################################################################################
+
+endif # include guard
+include MakeIncludeEnd.gmk

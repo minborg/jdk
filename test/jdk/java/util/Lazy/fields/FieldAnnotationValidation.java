@@ -56,11 +56,15 @@ public class FieldAnnotationValidation {
         private String inheritedMarked;
         @ReflectiveAccessOnly
         private String hiddenUnmarked;
+        @ReflectiveAccessOnly
+        private String hiddenFinal;
         private String hiddenMarked;
     }
 
     private static class Child extends Parent {
         private String hiddenUnmarked;
+        @ReflectiveAccessOnly
+        private final String hiddenFinal = null;
         @ReflectiveAccessOnly
         private String hiddenMarked;
     }
@@ -86,6 +90,12 @@ public class FieldAnnotationValidation {
     @Test
     void staticFieldRejected() {
         rejectsInstance(Fields.class, String.class, "staticMarked");
+    }
+
+    @Test
+    void finalFieldDoesNotFallBackToMutableParentField() {
+        acceptsInstance(Parent.class, String.class, "hiddenFinal");
+        rejectsInstance(Child.class, String.class, "hiddenFinal");
     }
 
     @Test
