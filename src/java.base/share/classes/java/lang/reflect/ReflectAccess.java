@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2001, 2025, Oracle and/or its affiliates. All rights reserved.
+ * Copyright (c) 2001, 2026, Oracle and/or its affiliates. All rights reserved.
  * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
  *
  * This code is free software; you can redistribute it and/or modify it
@@ -86,5 +86,10 @@ final class ReflectAccess implements JavaLangReflectAccess {
     @Override
     public void checkAllowedToUnreflectFinalSetter(Class<?> caller, Field f) throws IllegalAccessException {
         f.checkAllowedToUnreflectFinalSetter(caller);
+    }
+
+    @Override
+    public Object invokeProxyDefault(Object proxy, Method method, Object[] args) throws Throwable {
+        return Proxy.invokeDefault(proxy, method, args, null);
     }
 }
